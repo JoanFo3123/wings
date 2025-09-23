@@ -142,9 +142,6 @@ type SystemConfiguration struct {
 	// Whether to enable vdisk-based storage for server isolation.
 	EnableVDiskStorage bool `default:"false" json:"-" yaml:"enable_vdisk_storage"`
 
-	// Whether to use loop devices for vdisk migration (disable if loop devices cause issues).
-	VDiskMigrationUseLoopDevices bool `default:"true" json:"-" yaml:"vdisk_migration_use_loop_devices"`
-
 	// Directory where server archives for transferring will be stored.
 	ArchiveDirectory string `default:"/var/lib/pelican/archives" json:"-" yaml:"archive_directory"`
 

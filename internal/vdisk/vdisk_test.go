@@ -29,7 +29,7 @@ func TestNewManager(t *testing.T) {
 	assert.NotNil(t, manager)
 	assert.True(t, manager.IsEnabled())
 	assert.Equal(t, "/tmp/test-disks", manager.diskDir)
-	assert.Equal(t, "raw", manager.format)
+	assert.Equal(t, "raw", manager.format.String())
 }
 
 func TestManager_CreateDisk_Disabled(t *testing.T) {

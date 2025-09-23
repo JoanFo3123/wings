@@ -1,0 +1,72 @@
+# Example Wings configuration with VDisk storage isolation enabled
+# 
+# This example shows how to configure Wings to use vdisk-based storage
+# for server isolation to prevent fork bombs and other issues.
+
+# API configuration
+api:
+  host: 0.0.0.0
+  port: 8080
+  ssl:
+    enabled: false
+
+# Panel connection
+remote: http://panel.example.com
+token: your-token-here
+
+# System configuration
+system:
+  # Standard directories
+  root_directory: /var/lib/pelican
+  log_directory: /var/log/pelican
+  data: /var/lib/pelican/volumes
+  archive_directory: /var/lib/pelican/archives
+  backup_directory: /var/lib/pelican/backups
+  tmp_directory: /tmp/pelican
+
+  # VDisk storage isolation configuration
+  # Enable vdisk-based storage for server isolation
+  enable_vdisk_storage: true
+  
+  # Directory where virtual disk files are stored
+  disk_directory: /var/lib/pelican/disks
+  
+  # Virtual disk format (raw, qcow2, vmdk, vhd, etc.)
+  # raw = best performance, qcow2 = space efficient
+  disk_format: raw
+  
+  # Mount disk contents to folders for admin visibility
+  # Requires root privileges and loop device support
+  enable_disk_mounting: false
+
+  # Standard system settings
+  username: pelican
+  timezone: UTC
+  disk_check_interval: 150
+
+  # User configuration
+  user:
+    uid: 1000
+    gid: 1000
+
+# Docker configuration
+docker:
+  network:
+    name: pelican0
+    interface: 127.0.0.1
+    dns:
+      - 1.1.1.1
+      - 1.0.0.1
+
+  # Default container resource limits
+  overhead:
+    memory: 64
+
+# Enable debug logging to see vdisk operations (optional)
+debug: false
+
+# SFTP configuration
+sftp:
+  bind_port: 2022
+  bind_address: 0.0.0.0
+  read_only: false

@@ -83,8 +83,8 @@ func newWithVDisk(root string, size int64, denylist []string, serverID string, v
 		}
 	}
 
-	// Use the disk file directly as the filesystem root
-	actualRoot := vd.Path
+	// Use the mounted directory as the filesystem root
+	actualRoot := vd.Path()
 
 	unixFS, err := ufs.NewUnixFS(actualRoot, config.UseOpenat2())
 	if err != nil {

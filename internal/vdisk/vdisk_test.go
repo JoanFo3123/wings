@@ -74,10 +74,10 @@ func TestManager_CreateRawDisk(t *testing.T) {
 	assert.Equal(t, serverID, vd.ServerID)
 	assert.Equal(t, RawFormat, vd.Format)
 	assert.Equal(t, diskSize, vd.Size)
-	assert.Equal(t, filepath.Join(tmpDir, "disks", serverID+".raw"), vd.Path)
+	assert.Equal(t, filepath.Join(tmpDir, "disks", serverID+".raw"), vd.DiskPath)
 
 	// Verify disk file exists
-	_, err = os.Stat(vd.Path)
+	_, err = os.Stat(vd.DiskPath)
 	assert.NoError(t, err)
 
 	// Clean up if creation succeeded
@@ -115,7 +115,7 @@ func TestManager_LoadDisk(t *testing.T) {
 	require.NoError(t, err)
 	
 	assert.Equal(t, serverID, loadedVD.ServerID)
-	assert.Equal(t, diskPath, loadedVD.Path)
+	assert.Equal(t, diskPath, loadedVD.DiskPath)
 	assert.Equal(t, RawFormat, loadedVD.Format)
 	assert.Equal(t, int64(len(testData)), loadedVD.Size)
 }
@@ -144,7 +144,7 @@ func TestManager_GetDiskPath(t *testing.T) {
 	require.NoError(t, err)
 	
 	expectedPath := filepath.Join(tmpDir, "disks", serverID+".raw")
-	assert.Equal(t, expectedPath, vd.Path)
+	assert.Equal(t, expectedPath, vd.DiskPath)
 }
 
 func TestManager_ResizeDisk(t *testing.T) {
@@ -249,10 +249,10 @@ func TestManager_MigrateFromTraditional(t *testing.T) {
 	require.NotNil(t, vd)
 	assert.Equal(t, serverID, vd.ServerID)
 	assert.Equal(t, RawFormat, vd.Format)
-	assert.Equal(t, filepath.Join(tmpDir, "disks", serverID+".raw"), vd.Path)
+	assert.Equal(t, filepath.Join(tmpDir, "disks", serverID+".raw"), vd.DiskPath)
 
 	// Verify virtual disk file was created
-	assert.FileExists(t, vd.Path)
+	assert.FileExists(t, vd.DiskPath)
 
 	// Verify traditional directory was backed up
 	backupPath := traditionalPath + ".migrated-backup"

@@ -187,11 +187,24 @@ func (fs *Quota) OpenFile(name string, flag int, mode FileMode) (File, error) {
 		}
 
 		// If creating a new file or truncating, and we have a positive limit,
-		// check if we're already at or over quota
+		// check if we're already at or over quota. For new file creation,
+		// be more restrictive since any write will exceed quota.
 		if flag&(O_CREATE|O_TRUNC) != 0 && fs.Limit() > 0 {
 			usage := fs.Usage()
 			limit := fs.Limit()
-			if usage >= limit {
+			
+			// For new file creation (O_CREATE), block if already at quota
+			// since any write would exceed it. We use strict equality check.
+			if flag&O_CREATE != 0 && usage >= limit {
+				return nil, &PathError{
+					Op:   "open", 
+					Path: name,
+					Err:  ErrDiskSpace,
+				}
+			}
+			
+			// For truncation of existing files, allow if under quota
+			if flag&O_TRUNC != 0 && usage >= limit {
 				return nil, &PathError{
 					Op:   "open", 
 					Path: name,

@@ -18,7 +18,9 @@ import (
 	ignore "github.com/sabhiram/go-gitignore"
 
 	"github.com/pelican-dev/wings/config"
-	"github.com/pelican-dev/wings/internal/ufs"
+	"	"github.com/pelican-dev/wings/internal/ufs"
+	"github.com/pelican-dev/wings/internal/vdisk""
+	"github.com/pelican-dev/wings/internal/vdisk"
 )
 
 type Filesystem struct {
@@ -30,11 +32,80 @@ type Filesystem struct {
 	diskCheckInterval time.Duration
 	denylist          *ignore.GitIgnore
 
+	// vdisk support
+	vdiskManager *vdisk.Manager
+	vdisk        *vdisk.VDisk
+	serverID     string
+
 	isTest bool
 }
 
 // New creates a new Filesystem instance for a given server.
 func New(root string, size int64, denylist []string) (*Filesystem, error) {
+	return NewWithServerID(root, size, denylist, "")
+}
+
+// NewWithServerID creates a new Filesystem instance with vdisk support.
+func NewWithServerID(root string, size int64, denylist []string, serverID string) (*Filesystem, error) {
+	vdiskManager := vdisk.NewManager()
+	
+	// Use vdisk storage if enabled
+	if vdiskManager.IsEnabled() && serverID != "" {
+		return newWithVDisk(root, size, denylist, serverID, vdiskManager)
+	}
+	
+	// Fall back to traditional filesystem
+	return newTraditional(root, size, denylist)
+}
+
+// newWithVDisk creates a filesystem using vdisk storage.
+func newWithVDisk(root string, size int64, denylist []string, serverID string, vdiskManager *vdisk.Manager) (*Filesystem, error) {
+	// Try to load existing vdisk or create a new one
+	vd, err := vdiskManager.LoadDisk(serverID)
+	if err != nil {
+		// Check if we need to migrate from traditional filesystem
+		if _, statErr := os.Stat(root); statErr == nil {
+			// Traditional directory exists, migrate it to VDisk
+			log.WithFields(log.Fields{
+				"server":           serverID,
+				"traditional_path": root,
+			}).Info("found existing traditional server directory, starting migration to vdisk")
+
+			vd, err = vdiskManager.MigrateFromTraditional(serverID, root, size)
+			if err != nil {
+				return nil, errors.Wrap(err, "failed to migrate from traditional filesystem")
+			}
+		} else {
+			// Create new disk if it doesn't exist and no traditional data
+			vd, err = vdiskManager.CreateDisk(serverID, size)
+			if err != nil {
+				return nil, errors.Wrap(err, "failed to create vdisk")
+			}
+		}
+	}
+
+	// Use the mounted directory as the filesystem root
+	actualRoot := vd.Path()
+
+	unixFS, err := ufs.NewUnixFS(actualRoot, config.UseOpenat2())
+	if err != nil {
+		return nil, err
+	}
+	quota := ufs.NewQuota(unixFS, size)
+
+	return &Filesystem{
+		unixFS:            quota,
+		diskCheckInterval: time.Duration(config.Get().System.DiskCheckInterval),
+		lastLookupTime:    &usageLookupTime{},
+		denylist:          ignore.CompileIgnoreLines(denylist...),
+		vdiskManager:      vdiskManager,
+		vdisk:             vd,
+		serverID:          serverID,
+	}, nil
+}
+
+// newTraditional creates a filesystem using traditional directory storage.
+func newTraditional(root string, size int64, denylist []string) (*Filesystem, error) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, err
 	}
@@ -45,8 +116,7 @@ func New(root string, size int64, denylist []string) (*Filesystem, error) {
 	quota := ufs.NewQuota(unixFS, size)
 
 	return &Filesystem{
-		unixFS: quota,
-
+		unixFS:            quota,
 		diskCheckInterval: time.Duration(config.Get().System.DiskCheckInterval),
 		lastLookupTime:    &usageLookupTime{},
 		denylist:          ignore.CompileIgnoreLines(denylist...),
@@ -56,6 +126,33 @@ func New(root string, size int64, denylist []string) (*Filesystem, error) {
 // Path returns the root path for the Filesystem instance.
 func (fs *Filesystem) Path() string {
 	return fs.unixFS.BasePath()
+}
+
+// Destroy cleans up the filesystem.
+func (fs *Filesystem) Destroy() error {
+	// No cleanup needed for direct disk file access
+	return nil
+}
+
+// RemoveDisk removes the vdisk associated with this filesystem.
+func (fs *Filesystem) RemoveDisk() error {
+	if fs.vdisk != nil && fs.vdiskManager != nil {
+		return fs.vdiskManager.DeleteDisk(fs.vdisk.ServerID)
+	}
+	return nil
+}
+
+// IsVDiskEnabled returns whether this filesystem is using vdisk storage.
+func (fs *Filesystem) IsVDiskEnabled() bool {
+	return fs.vdisk != nil && fs.vdiskManager != nil && fs.vdiskManager.IsEnabled()
+}
+
+// ResizeDisk resizes the underlying vdisk if vdisk storage is enabled.
+func (fs *Filesystem) ResizeDisk(newSize int64) error {
+	if fs.vdisk != nil && fs.vdiskManager != nil {
+		return fs.vdiskManager.ResizeDisk(fs.vdisk.ServerID, newSize)
+	}
+	return nil
 }
 
 // ReadDir reads directory entries.

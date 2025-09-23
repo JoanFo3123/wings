@@ -116,6 +116,13 @@ func (s *Server) CleanupForDestroy() {
 	s.DestroyAllSinks()
 	s.Websockets().CancelAll()
 	s.powerLock.Destroy()
+	
+	// Cleanup vdisk if enabled
+	if s.fs != nil {
+		if err := s.fs.Destroy(); err != nil {
+			log.WithError(err).WithField("server", s.ID()).Warn("failed to cleanup vdisk during server destroy")
+		}
+	}
 }
 
 // ID returns the UUID for the server instance.

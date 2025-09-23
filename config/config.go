@@ -133,6 +133,15 @@ type SystemConfiguration struct {
 	// Directory where the server data is stored at.
 	Data string `default:"/var/lib/pelican/volumes" json:"-" yaml:"data"`
 
+	// Directory where virtual disks for servers are stored.
+	DiskDirectory string `default:"/var/lib/pelican/disks" json:"-" yaml:"disk_directory"`
+
+	// Virtual disk format for server storage isolation (raw, qcow2, etc.).
+	DiskFormat string `default:"raw" json:"-" yaml:"disk_format"`
+
+	// Whether to enable vdisk-based storage for server isolation.
+	EnableVDiskStorage bool `default:"false" json:"-" yaml:"enable_vdisk_storage"`
+
 	// Directory where server archives for transferring will be stored.
 	ArchiveDirectory string `default:"/var/lib/pelican/archives" json:"-" yaml:"archive_directory"`
 

@@ -18,7 +18,8 @@ import (
 	ignore "github.com/sabhiram/go-gitignore"
 
 	"github.com/pelican-dev/wings/config"
-	"github.com/pelican-dev/wings/internal/ufs"
+	"	"github.com/pelican-dev/wings/internal/ufs"
+	"github.com/pelican-dev/wings/internal/vdisk""
 	"github.com/pelican-dev/wings/internal/vdisk"
 )
 

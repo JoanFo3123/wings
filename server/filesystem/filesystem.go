@@ -136,7 +136,7 @@ func (fs *Filesystem) Destroy() error {
 // RemoveDisk removes the vdisk associated with this filesystem.
 func (fs *Filesystem) RemoveDisk() error {
 	if fs.vdisk != nil && fs.vdiskManager != nil {
-		return fs.vdiskManager.RemoveDisk(fs.vdisk)
+		return fs.vdiskManager.DeleteDisk(fs.vdisk.ServerID)
 	}
 	return nil
 }
@@ -149,7 +149,7 @@ func (fs *Filesystem) IsVDiskEnabled() bool {
 // ResizeDisk resizes the underlying vdisk if vdisk storage is enabled.
 func (fs *Filesystem) ResizeDisk(newSize int64) error {
 	if fs.vdisk != nil && fs.vdiskManager != nil {
-		return fs.vdiskManager.ResizeDisk(fs.vdisk, newSize)
+		return fs.vdiskManager.ResizeDisk(fs.vdisk.ServerID, newSize)
 	}
 	return nil
 }

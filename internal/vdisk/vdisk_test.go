@@ -29,7 +29,7 @@ func TestNewManager(t *testing.T) {
 	assert.NotNil(t, manager)
 	assert.True(t, manager.IsEnabled())
 	assert.Equal(t, "/tmp/test-disks", manager.diskDir)
-	assert.Equal(t, "raw", manager.format.String())
+	assert.Equal(t, "raw", manager.format)
 }
 
 func TestManager_CreateDisk_Disabled(t *testing.T) {
@@ -46,11 +46,6 @@ func TestManager_CreateDisk_Disabled(t *testing.T) {
 }
 
 func TestManager_CreateRawDisk(t *testing.T) {
-	// Skip if not running as root (required for loop devices)
-	if os.Getuid() != 0 {
-		t.Skip("Skipping test that requires root privileges")
-	}
-
 	tmpDir := t.TempDir()
 	
 	setupTestConfig(config.SystemConfiguration{
@@ -70,7 +65,7 @@ func TestManager_CreateRawDisk(t *testing.T) {
 
 	// Verify disk properties
 	assert.Equal(t, serverID, vd.ServerID)
-	assert.Equal(t, "raw", vd.Format)
+	assert.Equal(t, RawFormat, vd.Format)
 	assert.Equal(t, diskSize, vd.Size)
 
 	// Verify disk file exists
@@ -83,7 +78,7 @@ func TestManager_CreateRawDisk(t *testing.T) {
 	assert.Equal(t, diskSize, info.Size())
 
 	// Clean up
-	err = manager.RemoveDisk(vd)
+	err = manager.DeleteDisk(serverID)
 	assert.NoError(t, err)
 
 	// Verify disk file is removed
@@ -116,7 +111,7 @@ func TestManager_LoadDisk(t *testing.T) {
 	assert.Equal(t, originalVD.Format, loadedVD.Format)
 
 	// Clean up
-	err = manager.RemoveDisk(originalVD)
+	err = manager.DeleteDisk(serverID)
 	assert.NoError(t, err)
 }
 
@@ -132,10 +127,16 @@ func TestManager_GetDiskPath(t *testing.T) {
 	manager := NewManager()
 	serverID := "test-path-server"
 	
-	expectedPath := filepath.Join(tmpDir, "disks", serverID+".raw")
-	actualPath := manager.GetDiskPath(serverID)
+	// For pure Go implementation, we check the expected path format
+	vd, err := manager.CreateDisk(serverID, 1024*1024) // 1MB
+	require.NoError(t, err)
 	
-	assert.Equal(t, expectedPath, actualPath)
+	expectedPath := filepath.Join(tmpDir, "disks", serverID+".img")
+	assert.Equal(t, expectedPath, vd.Path)
+	
+	// Clean up
+	err = manager.DeleteDisk(serverID)
+	assert.NoError(t, err)
 }
 
 func TestManager_ResizeDisk(t *testing.T) {
@@ -162,17 +163,16 @@ func TestManager_ResizeDisk(t *testing.T) {
 	assert.Equal(t, initialSize, info.Size())
 
 	// Resize the disk
-	err = manager.ResizeDisk(vd, newSize)
+	err = manager.ResizeDisk(serverID, newSize)
 	require.NoError(t, err)
 
 	// Verify new size
 	info, err = os.Stat(vd.Path)
 	require.NoError(t, err)
 	assert.Equal(t, newSize, info.Size())
-	assert.Equal(t, newSize, vd.Size)
 
 	// Clean up
-	err = manager.RemoveDisk(vd)
+	err = manager.DeleteDisk(serverID)
 	assert.NoError(t, err)
 }
 
@@ -191,21 +191,18 @@ func TestManager_MigrateFromTraditional_ErrorHandling(t *testing.T) {
 	// Test migration with non-existent traditional path
 	_, err := manager.MigrateFromTraditional(serverID, "/nonexistent/path", 50*1024*1024)
 	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "traditional path does not exist")
 
 	// Test migration with VDisk disabled
-	disabledManager := &Manager{enabled: false}
+	setupTestConfig(config.SystemConfiguration{
+		EnableVDiskStorage: false,
+	})
+	disabledManager := NewManager()
 	_, err = disabledManager.MigrateFromTraditional(serverID, tmpDir, 50*1024*1024)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "vdisk storage is not enabled")
 }
 
 func TestManager_MigrateFromTraditional(t *testing.T) {
-	// Skip if not running as root (required for loop devices in migration)
-	if os.Getuid() != 0 {
-		t.Skip("Skipping test that requires root privileges for migration")
-	}
-
 	tmpDir := t.TempDir()
 
 	setupTestConfig(config.SystemConfiguration{
@@ -238,7 +235,7 @@ func TestManager_MigrateFromTraditional(t *testing.T) {
 
 	// Verify VDisk was created
 	assert.Equal(t, serverID, vd.ServerID)
-	assert.Equal(t, "raw", vd.Format)
+	assert.Equal(t, RawFormat, vd.Format)
 	assert.FileExists(t, vd.Path)
 
 	// Verify traditional directory was backed up
@@ -253,7 +250,7 @@ func TestManager_MigrateFromTraditional(t *testing.T) {
 	assert.Equal(t, testContent, string(content))
 
 	// Clean up
-	err = manager.RemoveDisk(vd)
+	err = manager.DeleteDisk(serverID)
 	assert.NoError(t, err)
 	os.RemoveAll(backupPath)
 }

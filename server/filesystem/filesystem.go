@@ -69,23 +69,8 @@ func newWithVDisk(root string, size int64, denylist []string, serverID string, v
 		}
 	}
 
-	// Mount the disk if mounting is enabled
-	if vd.MountPath != "" {
-		if err := vdiskManager.MountDisk(vd); err != nil {
-			return nil, errors.Wrap(err, "failed to mount vdisk")
-		}
-	}
-
-	// Use the mounted path or the traditional path as fallback
-	actualRoot := vdiskManager.GetDiskPath(serverID)
-	if actualRoot == "" {
-		actualRoot = root
-	}
-
-	// Ensure the directory exists
-	if err := os.MkdirAll(actualRoot, 0o755); err != nil {
-		return nil, err
-	}
+	// Use the disk file directly as the filesystem root
+	actualRoot := vd.Path
 
 	unixFS, err := ufs.NewUnixFS(actualRoot, config.UseOpenat2())
 	if err != nil {
@@ -128,11 +113,9 @@ func (fs *Filesystem) Path() string {
 	return fs.unixFS.BasePath()
 }
 
-// Destroy cleans up the filesystem, unmounting vdisk if necessary.
+// Destroy cleans up the filesystem.
 func (fs *Filesystem) Destroy() error {
-	if fs.vdisk != nil && fs.vdiskManager != nil {
-		return fs.vdiskManager.UnmountDisk(fs.vdisk)
-	}
+	// No cleanup needed for direct disk file access
 	return nil
 }
 

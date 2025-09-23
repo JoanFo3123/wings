@@ -52,7 +52,6 @@ func TestServer_VDiskMountIntegration(t *testing.T) {
 			DiskDirectory:      filepath.Join(tmpDir, "disks"),
 			DiskFormat:         "raw",
 			EnableVDiskStorage: true,
-			EnableDiskMounting: false,
 		})
 
 		fs, err := filesystem.NewWithServerID(
@@ -64,8 +63,8 @@ func TestServer_VDiskMountIntegration(t *testing.T) {
 		require.NoError(t, err)
 		defer fs.Destroy()
 
-		// With VDisk enabled but no mounting, path should point to the expected location
-		expectedPath := filepath.Join(tmpDir, "volumes", "vdisk-server")
+		// With VDisk enabled but no mounting, path should point to the disk file
+		expectedPath := filepath.Join(tmpDir, "disks", "vdisk-server.raw")
 		assert.Equal(t, expectedPath, fs.Path())
 		assert.True(t, fs.IsVDiskEnabled())
 
@@ -78,43 +77,6 @@ func TestServer_VDiskMountIntegration(t *testing.T) {
 		fs.RemoveDisk()
 	})
 
-	// Test with VDisk enabled and mounting enabled
-	t.Run("VDisk with mounting", func(t *testing.T) {
-		// Skip if not running as root (required for loop devices)
-		if os.Getuid() != 0 {
-			t.Skip("Skipping test that requires root privileges for loop device mounting")
-		}
-
-		setupTestConfig(config.SystemConfiguration{
-			Data:               filepath.Join(tmpDir, "volumes"),
-			DiskDirectory:      filepath.Join(tmpDir, "disks"),
-			DiskFormat:         "raw",
-			EnableVDiskStorage: true,
-			EnableDiskMounting: true,
-		})
-
-		fs, err := filesystem.NewWithServerID(
-			filepath.Join(tmpDir, "volumes", "vdisk-mounted-server"),
-			100*1024*1024, // 100MB
-			[]string{},
-			"vdisk-mounted-server",
-		)
-		require.NoError(t, err)
-		defer fs.Destroy()
-
-		// With VDisk mounting enabled, path should point to mount location
-		expectedPath := filepath.Join(tmpDir, "volumes", "vdisk-mounted-server")
-		assert.Equal(t, expectedPath, fs.Path())
-		assert.True(t, fs.IsVDiskEnabled())
-
-		// Verify VDisk file was created
-		diskPath := filepath.Join(tmpDir, "disks", "vdisk-mounted-server.raw")
-		_, err = os.Stat(diskPath)
-		assert.NoError(t, err, "VDisk file should be created")
-
-		// Cleanup
-		fs.RemoveDisk()
-	})
 }
 
 // TestMountPathIntegration verifies that the mount system will work correctly with VDisk
@@ -138,7 +100,6 @@ func TestMountPathIntegration(t *testing.T) {
 			DiskDirectory:      filepath.Join(tmpDir, "disks"),
 			DiskFormat:         "raw",
 			EnableVDiskStorage: true,
-			EnableDiskMounting: false,
 		})
 
 		// Create a filesystem with VDisk (simulating server creation)
@@ -151,14 +112,14 @@ func TestMountPathIntegration(t *testing.T) {
 		require.NoError(t, err)
 		defer fs.Destroy()
 
-		// Test that mount path resolution works
+		// Test that mount path resolution works (now returns disk file path)
 		mountSource := mockMountFunc(fs)
 		
-		expectedPath := filepath.Join(tmpDir, "volumes", "mount-test-server")
+		expectedPath := filepath.Join(tmpDir, "disks", "mount-test-server.raw")
 		assert.Equal(t, expectedPath, mountSource)
 		
-		// This path should be valid for Docker container mounting
-		assert.DirExists(t, mountSource)
+		// This path should be the disk file
+		assert.FileExists(t, mountSource)
 		
 		// Cleanup
 		fs.RemoveDisk()

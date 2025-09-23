@@ -4,13 +4,11 @@
 package vdisk
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"emperror.dev/errors"
 	"github.com/apex/log"
@@ -20,33 +18,26 @@ import (
 
 // VDisk represents a virtual disk for server storage isolation.
 type VDisk struct {
-	ServerID   string
-	Path       string
-	MountPath  string
-	Size       int64
-	Format     string
-	Mounted    bool
-	LoopDevice string
+	ServerID string
+	Path     string
+	Size     int64
+	Format   string
 }
 
 // Manager handles virtual disk operations.
 type Manager struct {
-	diskDir    string
-	mountDir   string
-	format     string
-	enabled    bool
-	mountDisks bool
+	diskDir string
+	format  string
+	enabled bool
 }
 
 // NewManager creates a new VDisk manager instance.
 func NewManager() *Manager {
 	cfg := config.Get().System
 	return &Manager{
-		diskDir:    cfg.DiskDirectory,
-		mountDir:   cfg.Data,
-		format:     cfg.DiskFormat,
-		enabled:    cfg.EnableVDiskStorage,
-		mountDisks: cfg.EnableDiskMounting,
+		diskDir: cfg.DiskDirectory,
+		format:  cfg.DiskFormat,
+		enabled: cfg.EnableVDiskStorage,
 	}
 }
 
@@ -70,11 +61,6 @@ func (m *Manager) CreateDisk(serverID string, size int64) (*VDisk, error) {
 		Path:     filepath.Join(m.diskDir, fmt.Sprintf("%s.%s", serverID, m.format)),
 		Size:     size,
 		Format:   m.format,
-		Mounted:  false,
-	}
-
-	if m.mountDisks {
-		vd.MountPath = filepath.Join(m.mountDir, serverID)
 	}
 
 	// Check if disk already exists
@@ -166,112 +152,11 @@ func (m *Manager) formatQcow2Disk(vd *VDisk) error {
 	return nil
 }
 
-// MountDisk mounts the virtual disk to the specified path.
-func (m *Manager) MountDisk(vd *VDisk) error {
-	if !m.enabled {
-		return errors.New("vdisk storage is not enabled")
-	}
-
-	if vd.Mounted {
-		return nil // Already mounted
-	}
-
-	// For raw disks, use loop device
-	if vd.Format == "raw" {
-		return m.mountRawDisk(vd)
-	}
-
-	// For qcow2 and other formats, this would require more complex handling
-	// For now, return an error for unsupported formats
-	return errors.Errorf("mounting format %s not yet implemented", vd.Format)
-}
-
-// mountRawDisk mounts a raw disk using loop device.
-func (m *Manager) mountRawDisk(vd *VDisk) error {
-	// Create mount point
-	if vd.MountPath != "" {
-		if err := os.MkdirAll(vd.MountPath, 0o755); err != nil {
-			return errors.Wrap(err, "failed to create mount point")
-		}
-	}
-
-	// Set up loop device
-	cmd := exec.Command("losetup", "-f", "--show", vd.Path)
-	output, err := cmd.Output()
-	if err != nil {
-		return errors.Wrap(err, "failed to set up loop device")
-	}
-
-	vd.LoopDevice = strings.TrimSpace(string(output))
-
-	// Mount the loop device
-	if vd.MountPath != "" {
-		cmd = exec.Command("mount", vd.LoopDevice, vd.MountPath)
-		if err := cmd.Run(); err != nil {
-			// Clean up loop device on mount failure
-			exec.Command("losetup", "-d", vd.LoopDevice).Run()
-			return errors.Wrap(err, "failed to mount disk")
-		}
-	}
-
-	vd.Mounted = true
-	log.WithFields(log.Fields{
-		"server":      vd.ServerID,
-		"loop_device": vd.LoopDevice,
-		"mount_path":  vd.MountPath,
-	}).Info("mounted virtual disk")
-
-	return nil
-}
-
-// UnmountDisk unmounts the virtual disk.
-func (m *Manager) UnmountDisk(vd *VDisk) error {
-	if !vd.Mounted {
-		return nil // Already unmounted
-	}
-
-	// Unmount the filesystem
-	if vd.MountPath != "" {
-		cmd := exec.Command("umount", vd.MountPath)
-		if err := cmd.Run(); err != nil {
-			// Force unmount if normal unmount fails
-			cmd = exec.Command("umount", "-f", vd.MountPath)
-			if err2 := cmd.Run(); err2 != nil {
-				log.WithError(err).WithField("path", vd.MountPath).Warn("failed to unmount disk")
-			}
-		}
-	}
-
-	// Clean up loop device
-	if vd.LoopDevice != "" {
-		cmd := exec.Command("losetup", "-d", vd.LoopDevice)
-		if err := cmd.Run(); err != nil {
-			log.WithError(err).WithField("device", vd.LoopDevice).Warn("failed to detach loop device")
-		}
-		vd.LoopDevice = ""
-	}
-
-	vd.Mounted = false
-	log.WithField("server", vd.ServerID).Info("unmounted virtual disk")
-
-	return nil
-}
-
 // RemoveDisk removes the virtual disk file.
 func (m *Manager) RemoveDisk(vd *VDisk) error {
-	// Ensure disk is unmounted first
-	if err := m.UnmountDisk(vd); err != nil {
-		log.WithError(err).Warn("failed to unmount disk before removal")
-	}
-
 	// Remove disk file
 	if err := os.Remove(vd.Path); err != nil && !os.IsNotExist(err) {
 		return errors.Wrap(err, "failed to remove disk file")
-	}
-
-	// Remove mount point if it exists and is empty
-	if vd.MountPath != "" {
-		os.Remove(vd.MountPath) // Ignore errors, it's fine if this fails
 	}
 
 	log.WithField("server", vd.ServerID).Info("removed virtual disk")
@@ -309,14 +194,6 @@ func (m *Manager) resizeRawDisk(vd *VDisk, newSize int64) error {
 		return err
 	}
 
-	// If mounted, resize the filesystem
-	if vd.Mounted && vd.LoopDevice != "" {
-		cmd := exec.Command("resize2fs", vd.LoopDevice)
-		if err := cmd.Run(); err != nil {
-			log.WithError(err).Warn("failed to resize filesystem")
-		}
-	}
-
 	log.WithFields(log.Fields{
 		"server":   vd.ServerID,
 		"new_size": newSize,
@@ -340,13 +217,13 @@ func (m *Manager) resizeQcow2Disk(vd *VDisk, newSize int64) error {
 	return nil
 }
 
-// GetDiskPath returns the path where the disk should be stored or mounted.
+// GetDiskPath returns the path to the disk file.
 func (m *Manager) GetDiskPath(serverID string) string {
-	if m.enabled && m.mountDisks {
-		return filepath.Join(m.mountDir, serverID)
+	if m.enabled {
+		return filepath.Join(m.diskDir, fmt.Sprintf("%s.%s", serverID, m.format))
 	}
-	// Fall back to traditional path
-	return filepath.Join(m.mountDir, serverID)
+	// Fall back to traditional path for non-vdisk storage
+	return ""
 }
 
 // LoadDisk loads an existing virtual disk configuration.
@@ -368,41 +245,7 @@ func (m *Manager) LoadDisk(serverID string) (*VDisk, error) {
 		Path:     diskPath,
 		Size:     info.Size(),
 		Format:   m.format,
-		Mounted:  false,
-	}
-
-	if m.mountDisks {
-		vd.MountPath = filepath.Join(m.mountDir, serverID)
-
-		// Check if already mounted
-		if m.isDiskMounted(vd) {
-			vd.Mounted = true
-		}
 	}
 
 	return vd, nil
-}
-
-// isDiskMounted checks if a disk is currently mounted.
-func (m *Manager) isDiskMounted(vd *VDisk) bool {
-	if vd.MountPath == "" {
-		return false
-	}
-
-	// Use mountinfo to check if it's actually mounted
-	file, err := os.Open("/proc/self/mountinfo")
-	if err != nil {
-		return false
-	}
-	defer file.Close()
-
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) >= 5 && fields[4] == vd.MountPath {
-			return true
-		}
-	}
-
-	return false
 }

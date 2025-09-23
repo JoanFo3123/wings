@@ -25,9 +25,6 @@ system:
   
   # Enable vdisk-based storage isolation
   enable_vdisk_storage: false
-  
-  # Mount disk contents to folders for admin visibility (optional)
-  enable_disk_mounting: false
 ```
 
 ## Configuration Options
@@ -51,11 +48,6 @@ system:
 - **Default**: `false`
 - **Description**: Enable vdisk-based storage isolation
 - **Note**: When disabled, Wings uses traditional directory-based storage
-
-### `enable_disk_mounting`
-- **Default**: `false`
-- **Description**: Whether to mount disk contents to folders for admin visibility
-- **Note**: Requires root privileges and loop device support
 
 ## Disk Formats
 

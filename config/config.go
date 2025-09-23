@@ -142,9 +142,6 @@ type SystemConfiguration struct {
 	// Whether to enable vdisk-based storage for server isolation.
 	EnableVDiskStorage bool `default:"false" json:"-" yaml:"enable_vdisk_storage"`
 
-	// Whether to mount disk contents to folders for admin visibility.
-	EnableDiskMounting bool `default:"false" json:"-" yaml:"enable_disk_mounting"`
-
 	// Directory where server archives for transferring will be stored.
 	ArchiveDirectory string `default:"/var/lib/pelican/archives" json:"-" yaml:"archive_directory"`
 

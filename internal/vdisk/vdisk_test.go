@@ -21,19 +21,15 @@ func setupTestConfig(systemConfig config.SystemConfiguration) {
 func TestNewManager(t *testing.T) {
 	setupTestConfig(config.SystemConfiguration{
 		DiskDirectory:      "/tmp/test-disks",
-		Data:               "/tmp/test-volumes",
 		DiskFormat:         "raw",
 		EnableVDiskStorage: true,
-		EnableDiskMounting: true,
 	})
 
 	manager := NewManager()
 	assert.NotNil(t, manager)
 	assert.True(t, manager.IsEnabled())
 	assert.Equal(t, "/tmp/test-disks", manager.diskDir)
-	assert.Equal(t, "/tmp/test-volumes", manager.mountDir)
 	assert.Equal(t, "raw", manager.format)
-	assert.True(t, manager.mountDisks)
 }
 
 func TestManager_CreateDisk_Disabled(t *testing.T) {
@@ -59,10 +55,8 @@ func TestManager_CreateRawDisk(t *testing.T) {
 	
 	setupTestConfig(config.SystemConfiguration{
 		DiskDirectory:      filepath.Join(tmpDir, "disks"),
-		Data:               filepath.Join(tmpDir, "volumes"),
 		DiskFormat:         "raw",
 		EnableVDiskStorage: true,
-		EnableDiskMounting: false, // Disable mounting for test
 	})
 
 	manager := NewManager()
@@ -78,7 +72,6 @@ func TestManager_CreateRawDisk(t *testing.T) {
 	assert.Equal(t, serverID, vd.ServerID)
 	assert.Equal(t, "raw", vd.Format)
 	assert.Equal(t, diskSize, vd.Size)
-	assert.False(t, vd.Mounted)
 
 	// Verify disk file exists
 	_, err = os.Stat(vd.Path)
@@ -103,10 +96,8 @@ func TestManager_LoadDisk(t *testing.T) {
 	
 	setupTestConfig(config.SystemConfiguration{
 		DiskDirectory:      filepath.Join(tmpDir, "disks"),
-		Data:               filepath.Join(tmpDir, "volumes"),
 		DiskFormat:         "raw",
 		EnableVDiskStorage: true,
-		EnableDiskMounting: false,
 	})
 
 	manager := NewManager()
@@ -123,7 +114,6 @@ func TestManager_LoadDisk(t *testing.T) {
 	assert.Equal(t, originalVD.ServerID, loadedVD.ServerID)
 	assert.Equal(t, originalVD.Path, loadedVD.Path)
 	assert.Equal(t, originalVD.Format, loadedVD.Format)
-	assert.False(t, loadedVD.Mounted)
 
 	// Clean up
 	err = manager.RemoveDisk(originalVD)
@@ -134,15 +124,15 @@ func TestManager_GetDiskPath(t *testing.T) {
 	tmpDir := t.TempDir()
 	
 	setupTestConfig(config.SystemConfiguration{
-		Data:               filepath.Join(tmpDir, "volumes"),
+		DiskDirectory:      filepath.Join(tmpDir, "disks"),
+		DiskFormat:         "raw",
 		EnableVDiskStorage: true,
-		EnableDiskMounting: true,
 	})
 
 	manager := NewManager()
 	serverID := "test-path-server"
 	
-	expectedPath := filepath.Join(tmpDir, "volumes", serverID)
+	expectedPath := filepath.Join(tmpDir, "disks", serverID+".raw")
 	actualPath := manager.GetDiskPath(serverID)
 	
 	assert.Equal(t, expectedPath, actualPath)
@@ -155,7 +145,6 @@ func TestManager_ResizeDisk(t *testing.T) {
 		DiskDirectory:      filepath.Join(tmpDir, "disks"),
 		DiskFormat:         "raw",
 		EnableVDiskStorage: true,
-		EnableDiskMounting: false,
 	})
 
 	manager := NewManager()

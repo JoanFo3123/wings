@@ -34,10 +34,6 @@ system:
   # Virtual disk format (raw, qcow2, vmdk, vhd, etc.)
   # raw = best performance, qcow2 = space efficient
   disk_format: raw
-  
-  # Mount disk contents to folders for admin visibility
-  # Requires root privileges and loop device support
-  enable_disk_mounting: false
 
   # Standard system settings
   username: pelican

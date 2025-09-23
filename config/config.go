@@ -189,6 +189,9 @@ type SystemConfiguration struct {
 	// disk usage is not a concern.
 	DiskCheckInterval int64 `default:"150" yaml:"disk_check_interval"`
 
+	// VirtualDisk controls virtual disk isolation settings for enhanced security.
+	VirtualDisk VirtualDiskConfiguration `yaml:"virtual_disk"`
+
 	// ActivitySendInterval is the amount of time that should ellapse between aggregated server activity
 	// being sent to the Panel. By default this will send activity collected over the last minute. Keep
 	// in mind that only a fixed number of activity log entries, defined by ActivitySendCount, will be sent
@@ -238,6 +241,29 @@ type CrashDetection struct {
 	// to be automatically restarted, this value is used to prevent servers from
 	// becoming stuck in a boot-loop after multiple consecutive crashes.
 	Timeout int `default:"60" json:"timeout"`
+}
+
+// VirtualDiskConfiguration defines configuration for virtual disk isolation.
+type VirtualDiskConfiguration struct {
+	// Enabled controls whether virtual disk isolation is enabled for servers.
+	// When enabled, each server gets its own virtual disk image for complete isolation.
+	Enabled bool `default:"false" yaml:"enabled"`
+
+	// DiskDirectory specifies where virtual disk images are stored.
+	DiskDirectory string `default:"/var/lib/pelican/disks" yaml:"disk_directory"`
+
+	// MountDirectory specifies where virtual disks are mounted.
+	MountDirectory string `default:"/var/lib/pelican/mounts" yaml:"mount_directory"`
+
+	// Format specifies the virtual disk format to use (raw, qcow2, etc.).
+	Format string `default:"raw" yaml:"format"`
+
+	// FileSystem specifies the filesystem type to create on virtual disks.
+	FileSystem string `default:"ext4" yaml:"filesystem"`
+
+	// DefaultSize specifies the default size for new virtual disks in bytes.
+	// This can be overridden per server. Default is 5GB.
+	DefaultSize int64 `default:"5368709120" yaml:"default_size"`
 }
 
 type Backups struct {

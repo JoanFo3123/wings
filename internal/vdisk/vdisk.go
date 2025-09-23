@@ -1,42 +1,77 @@
 package vdisk
 
 import (
+	"context"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"emperror.dev/errors"
 	"github.com/apex/log"
+	"github.com/vorteil/vorteil/pkg/elog"
+	"github.com/vorteil/vorteil/pkg/vdisk"
+	"github.com/vorteil/vorteil/pkg/vio"
+	"github.com/vorteil/vorteil/pkg/vpkg"
 
 	"github.com/pelican-dev/wings/config"
 )
 
+// DiskFormat represents the virtual disk format.
+type DiskFormat string
+
+const (
+	RawFormat   DiskFormat = "raw"
+	Qcow2Format DiskFormat = "qcow2"
+	VmdkFormat  DiskFormat = "vmdk"
+	VhdFormat   DiskFormat = "vhd"
+)
+
+// String returns the string representation of the format.
+func (f DiskFormat) String() string {
+	return string(f)
+}
+
+// Suffix returns the file extension for the format.
+func (f DiskFormat) Suffix() string {
+	switch f {
+	case RawFormat:
+		return ".raw"
+	case Qcow2Format:
+		return ".qcow2"
+	case VmdkFormat:
+		return ".vmdk"
+	case VhdFormat:
+		return ".vhd"
+	default:
+		return ".raw"
+	}
+}
+
 // VDisk represents a virtual disk for server storage isolation.
 type VDisk struct {
 	ServerID string
-	Path     string
+	Path     string // Path to the .img/.raw disk file
 	Size     int64
 	Format   DiskFormat
 }
 
-// Manager handles virtual disk operations using pure Go implementation.
+// Manager handles virtual disk operations using vorteil library.
 type Manager struct {
 	diskDir string
 	format  string
 	enabled bool
-	pureGo  *PureGoDiskManager
 }
 
 // NewManager creates a new VDisk manager instance.
 func NewManager() *Manager {
 	cfg := config.Get().System
 	
-	pureGo := NewPureGoDiskManager(cfg.DiskDirectory, cfg.DiskFormat, cfg.EnableVDiskStorage)
-	
 	return &Manager{
 		diskDir: cfg.DiskDirectory,
 		format:  cfg.DiskFormat,
 		enabled: cfg.EnableVDiskStorage,
-		pureGo:  pureGo,
 	}
 }
 
@@ -47,7 +82,93 @@ func (m *Manager) IsEnabled() bool {
 
 // CreateDisk creates a new virtual disk for a server.
 func (m *Manager) CreateDisk(serverID string, size int64) (*VDisk, error) {
-	return m.pureGo.CreateDisk(serverID, size)
+	if !m.enabled {
+		return nil, errors.New("vdisk storage is not enabled")
+	}
+
+	if err := os.MkdirAll(m.diskDir, 0o755); err != nil {
+		return nil, errors.Wrap(err, "failed to create disk directory")
+	}
+
+	// Create virtual disk file
+	diskPath := filepath.Join(m.diskDir, serverID+".raw")
+
+	vd := &VDisk{
+		ServerID: serverID,
+		Path:     diskPath,
+		Size:     size,
+		Format:   DiskFormat(m.format),
+	}
+
+	// Check if disk file already exists
+	if _, err := os.Stat(vd.Path); err == nil {
+		log.WithField("server", serverID).Warn("virtual disk file already exists, skipping creation")
+		return vd, nil
+	}
+
+	// Create the virtual disk file with ext2 filesystem
+	if err := m.createVirtualDisk(vd); err != nil {
+		return nil, errors.Wrap(err, "failed to create virtual disk")
+	}
+
+	log.WithFields(log.Fields{
+		"server": serverID,
+		"path":   vd.Path,
+		"size":   size,
+		"format": m.format,
+	}).Info("created virtual disk file using vorteil library")
+
+	return vd, nil
+}
+
+// createVirtualDisk creates a virtual disk file with filesystem using vorteil library.
+func (m *Manager) createVirtualDisk(vd *VDisk) error {
+	// Create empty file tree for new disk
+	tree := vio.NewFileTree()
+	
+	// Create a simple vpkg.Reader implementation for empty disk
+	reader := &SimpleVPKGReader{
+		tree: tree,
+		size: vd.Size,
+	}
+
+	// Create output file
+	file, err := os.Create(vd.Path)
+	if err != nil {
+		return errors.Wrap(err, "failed to create disk file")
+	}
+	defer file.Close()
+
+	// Create a WriteSeeker wrapper
+	writeSeeker, err := vio.WriteSeeker(file)
+	if err != nil {
+		return errors.Wrap(err, "failed to create WriteSeeker")
+	}
+
+	// Build the virtual disk using vorteil library
+	ctx := context.Background()
+	logger := &elog.CLI{}
+	args := &vdisk.BuildArgs{
+		PackageReader:    reader,
+		Format:           vdisk.RAWFormat,
+		SizeAlign:        0,
+		KernelOptions:    vdisk.KernelOptions{},
+		Logger:           logger,
+		WithVCFGDefaults: true,
+	}
+
+	err = vdisk.Build(ctx, writeSeeker, args)
+	if err != nil {
+		return errors.Wrap(err, "failed to build virtual disk")
+	}
+
+	log.WithFields(log.Fields{
+		"server": vd.ServerID,
+		"path":   vd.Path,
+		"size":   vd.Size,
+	}).Info("created virtual disk file with filesystem")
+
+	return nil
 }
 
 // LoadDisk loads an existing virtual disk.
@@ -56,35 +177,23 @@ func (m *Manager) LoadDisk(serverID string) (*VDisk, error) {
 		return nil, errors.New("vdisk storage is not enabled")
 	}
 
-	// For directory-based implementation, use server ID as directory name
-	diskPath := filepath.Join(m.diskDir, serverID)
+	// Look for disk file
+	diskPath := filepath.Join(m.diskDir, serverID+".raw")
 	
-	// Check if the disk directory exists
+	// Check if the disk file exists
 	info, err := os.Stat(diskPath)
 	if err != nil {
-		return nil, errors.Wrap(err, "disk directory not found")
+		return nil, errors.Wrap(err, "virtual disk file not found")
 	}
 
-	if !info.IsDir() {
-		return nil, errors.New("disk path is not a directory")
-	}
-
-	// Calculate directory size
-	var totalSize int64
-	err = filepath.Walk(diskPath, func(_ string, info os.FileInfo, err error) error {
-		if err == nil && !info.IsDir() {
-			totalSize += info.Size()
-		}
-		return nil
-	})
-	if err != nil {
-		log.WithField("error", err).Warn("failed to calculate disk directory size")
+	if info.IsDir() {
+		return nil, errors.New("disk path is a directory, not a disk file")
 	}
 
 	return &VDisk{
 		ServerID: serverID,
 		Path:     diskPath,
-		Size:     totalSize,
+		Size:     info.Size(),
 		Format:   DiskFormat(m.format),
 	}, nil
 }
@@ -100,14 +209,14 @@ func (m *Manager) DeleteDisk(serverID string) error {
 		return errors.Wrap(err, "failed to load disk for deletion")
 	}
 
-	if err := os.RemoveAll(disk.Path); err != nil {
-		return errors.Wrap(err, "failed to remove disk directory")
+	if err := os.Remove(disk.Path); err != nil {
+		return errors.Wrap(err, "failed to remove virtual disk file")
 	}
 
 	log.WithFields(log.Fields{
 		"server": serverID,
 		"path":   disk.Path,
-	}).Info("deleted virtual disk")
+	}).Info("deleted virtual disk file")
 
 	return nil
 }
@@ -123,19 +232,147 @@ func (m *Manager) ResizeDisk(serverID string, newSize int64) error {
 		return errors.Wrap(err, "failed to load disk for resizing")
 	}
 
-	// For directory-based implementation, we don't enforce size limits at the disk level
-	// Size limits are handled by the filesystem quota system
+	// For now, we'll just log the resize request
+	// Actual resizing of virtual disk files requires more complex operations
 	log.WithFields(log.Fields{
 		"server":   serverID,
 		"path":     disk.Path,
 		"old_size": disk.Size,
 		"new_size": newSize,
-	}).Info("disk resize requested (directory-based implementation uses filesystem quotas)")
+	}).Warn("virtual disk resize requested but not implemented yet")
 
 	return nil
 }
 
 // MigrateFromTraditional migrates a server from traditional filesystem to VDisk.
 func (m *Manager) MigrateFromTraditional(serverID string, traditionalPath string, size int64) (*VDisk, error) {
-	return m.pureGo.MigrateFromTraditional(serverID, traditionalPath, size)
+	if !m.enabled {
+		return nil, errors.New("vdisk storage is not enabled")
+	}
+
+	if err := os.MkdirAll(m.diskDir, 0o755); err != nil {
+		return nil, errors.Wrap(err, "failed to create disk directory")
+	}
+
+	// Create virtual disk file path
+	diskPath := filepath.Join(m.diskDir, serverID+".raw")
+
+	vd := &VDisk{
+		ServerID: serverID,
+		Path:     diskPath,
+		Size:     size,
+		Format:   DiskFormat(m.format),
+	}
+
+	// Create file tree from existing directory
+	tree, err := vio.FileTreeFromDirectory(traditionalPath)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to create file tree from traditional directory")
+	}
+
+	// Create vpkg.Reader for migration
+	reader := &SimpleVPKGReader{
+		tree: tree,
+		size: size,
+	}
+
+	// Create output file
+	file, err := os.Create(vd.Path)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to create disk file")
+	}
+	defer file.Close()
+
+	// Create a WriteSeeker wrapper
+	writeSeeker, err := vio.WriteSeeker(file)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to create WriteSeeker")
+	}
+
+	// Build virtual disk with existing data
+	ctx := context.Background()
+	logger := &elog.CLI{}
+	args := &vdisk.BuildArgs{
+		PackageReader:    reader,
+		Format:           vdisk.RAWFormat,
+		SizeAlign:        0,
+		KernelOptions:    vdisk.KernelOptions{},
+		Logger:           logger,
+		WithVCFGDefaults: true,
+	}
+
+	err = vdisk.Build(ctx, writeSeeker, args)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to build virtual disk during migration")
+	}
+
+	// Create backup of original directory
+	backupPath := traditionalPath + ".migrated-backup"
+	if err := os.Rename(traditionalPath, backupPath); err != nil {
+		log.WithField("error", err).Warn("failed to create backup of traditional directory, but migration succeeded")
+	}
+
+	log.WithFields(log.Fields{
+		"server":          serverID,
+		"traditional_path": traditionalPath,
+		"backup_path":     backupPath,
+		"disk_path":       vd.Path,
+	}).Info("migrated server from traditional filesystem to virtual disk")
+
+	return vd, nil
+}
+
+// SimpleVPKGReader implements vpkg.Reader for vdisk operations.
+type SimpleVPKGReader struct {
+	tree vio.FileTree
+	size int64
+}
+
+// Verify that SimpleVPKGReader implements vpkg.Reader
+var _ vpkg.Reader = (*SimpleVPKGReader)(nil)
+
+// Icon returns an empty icon.
+func (r *SimpleVPKGReader) Icon() vio.File {
+	// Return an empty file for icon
+	return vio.CustomFile(vio.CustomFileArgs{
+		Name: "icon.png",
+		Size: 0,
+		ReadCloser: io.NopCloser(strings.NewReader("")),
+	})
+}
+
+// FS returns the file tree.
+func (r *SimpleVPKGReader) FS() vio.FileTree {
+	return r.tree
+}
+
+// VCFG returns a minimal VM configuration.
+func (r *SimpleVPKGReader) VCFG() vio.File {
+	// Create a minimal VCFG configuration for storage-only use
+	vcfgContent := fmt.Sprintf(`info:
+  name: storage-disk
+  summary: Storage disk for server isolation
+
+vm:
+  cpus: 1
+  ram: 64 MiB
+  disk: %d B
+
+files:
+  - source: .
+    destination: /
+
+filesystem: ext2
+`, r.size)
+
+	return vio.CustomFile(vio.CustomFileArgs{
+		Name: "default.vcfg",
+		Size: len(vcfgContent),
+		ReadCloser: io.NopCloser(strings.NewReader(vcfgContent)),
+	})
+}
+
+// Close closes the reader.
+func (r *SimpleVPKGReader) Close() error {
+	return nil
 }

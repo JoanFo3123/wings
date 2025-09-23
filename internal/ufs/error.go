@@ -25,6 +25,9 @@ var (
 	// ErrNotRegular is an error for when an operation that operates only on
 	// regular files is passed something other than a regular file.
 	ErrNotRegular = errors.New("not a regular file")
+	// ErrDiskSpace is an error for when a filesystem operation would exceed
+	// the allocated disk space quota.
+	ErrDiskSpace = errors.New("not enough disk space")
 
 	// ErrClosed is an error for when an entry was accessed after being closed.
 	ErrClosed = iofs.ErrClosed

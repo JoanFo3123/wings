@@ -92,6 +92,11 @@ func (fs *Filesystem) UnixFS() *ufs.UnixFS {
 	return fs.unixFS.UnixFS
 }
 
+// Quota returns the underlying quota filesystem for advanced quota operations.
+func (fs *Filesystem) Quota() *ufs.Quota {
+	return fs.unixFS
+}
+
 // Touch acts by creating the given file and path on the disk if it is not present
 // already. If  it is present, the file is opened using the defaults which will truncate
 // the contents. The opened file is then returned to the caller.
@@ -173,13 +178,14 @@ func (fs *Filesystem) Write(p string, r io.Reader, newSize int64, mode ufs.FileM
 		// Subtract the previous size of the file if the new size is 0.
 		fs.unixFS.Add(-currentSize)
 	} else {
-		// Do not use CopyBuffer here, it is wasteful as the file implements
-		// io.ReaderFrom, which causes it to not use the buffer anyways.
-		var n int64
-		n, err = io.Copy(file, io.LimitReader(r, newSize))
+		// Use QuotaWriter for real-time quota enforcement during the write operation
+		// This prevents quota bypass attacks even if the archive contains incorrect size information
+		qw := ufs.NewQuotaWriter(file, fs.unixFS)
+		_, err = io.Copy(qw, io.LimitReader(r, newSize))
 
 		// Adjust the disk usage to account for the old size and the new size of the file.
-		fs.unixFS.Add(n - currentSize)
+		// Note: QuotaWriter already updated the usage, so we only need to account for the old size
+		fs.unixFS.Add(-currentSize)
 	}
 
 	if err := fs.chownFile(p); err != nil {

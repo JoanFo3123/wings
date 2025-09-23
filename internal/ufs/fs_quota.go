@@ -158,6 +158,66 @@ func (fs *Quota) removeAll(path string) error {
 	return removeAll(fs, path)
 }
 
+// Create creates or truncates the named file with quota enforcement.
+// If the file already exists, it is truncated. If the file does not exist,
+// it is created with mode 0644 (before umask).
+//
+// If there is an error, it will be of type [*PathError].
+func (fs *Quota) Create(name string) (File, error) {
+	return fs.OpenFile(name, O_CREATE|O_WRONLY|O_TRUNC, 0o644)
+}
+
+// OpenFile is the generalized open call with quota enforcement; most users
+// will use [*Quota.Open] or [*Quota.Create] instead.
+//
+// It opens the named file with specified flag (O_RDONLY etc.) and checks
+// quota limits before allowing write operations.
+//
+// If there is an error, it will be of type [*PathError].
+func (fs *Quota) OpenFile(name string, flag int, mode FileMode) (File, error) {
+	// For write operations, enforce quota pre-checks
+	if flag&(O_WRONLY|O_RDWR|O_CREATE|O_TRUNC) != 0 {
+		// Check if writes are disabled (limit = -1)
+		if fs.Limit() == -1 {
+			return nil, &PathError{
+				Op:   "open",
+				Path: name,
+				Err:  ErrDiskSpace,
+			}
+		}
+
+		// If creating a new file or truncating, and we have a positive limit,
+		// check if we're already at or over quota. For new file creation,
+		// be more restrictive since any write will exceed quota.
+		if flag&(O_CREATE|O_TRUNC) != 0 && fs.Limit() > 0 {
+			usage := fs.Usage()
+			limit := fs.Limit()
+			
+			// For new file creation (O_CREATE), block if already at quota
+			// since any write would exceed it. We use strict equality check.
+			if flag&O_CREATE != 0 && usage >= limit {
+				return nil, &PathError{
+					Op:   "open", 
+					Path: name,
+					Err:  ErrDiskSpace,
+				}
+			}
+			
+			// For truncation of existing files, allow if under quota
+			if flag&O_TRUNC != 0 && usage >= limit {
+				return nil, &PathError{
+					Op:   "open", 
+					Path: name,
+					Err:  ErrDiskSpace,
+				}
+			}
+		}
+	}
+
+	// Proceed with the underlying file operation
+	return fs.UnixFS.OpenFile(name, flag, mode)
+}
+
 func (fs *Quota) unlinkat(dirfd int, name string, flags int) error {
 	if flags == 0 {
 		s, err := fs.Lstatat(dirfd, name)

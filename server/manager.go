@@ -18,8 +18,10 @@ import (
 	"github.com/pelican-dev/wings/config"
 	"github.com/pelican-dev/wings/environment"
 	"github.com/pelican-dev/wings/environment/docker"
+	"github.com/pelican-dev/wings/internal/vdiskfs"
 	"github.com/pelican-dev/wings/remote"
 	"github.com/pelican-dev/wings/server/filesystem"
+	"github.com/vorteil/vorteil/pkg/vdisk"
 )
 
 type Manager struct {
@@ -196,7 +198,7 @@ func (m *Manager) InitServer(data remote.ServerConfigurationResponse) (*Server, 
 		return nil, errors.WithStackIf(err)
 	}
 
-	s.fs, err = filesystem.New(filepath.Join(config.Get().System.Data, s.ID()), s.DiskSpace(), s.Config().Egg.FileDenylist)
+	s.fs, err = m.createFilesystem(s)
 	if err != nil {
 		return nil, errors.WithStackIf(err)
 	}
@@ -279,4 +281,64 @@ func (m *Manager) init(ctx context.Context) error {
 	log.WithField("duration", fmt.Sprintf("%s", diff)).Info("finished processing server configurations")
 
 	return nil
+}
+
+// createFilesystem creates the appropriate filesystem for a server based on configuration.
+// If virtual disks are enabled, it creates an isolated virtual disk filesystem.
+// Otherwise, it creates a standard filesystem with quota enforcement.
+func (m *Manager) createFilesystem(s *Server) (*filesystem.Filesystem, error) {
+	cfg := config.Get()
+	
+	if cfg.System.VirtualDisk.Enabled {
+		// Create virtual disk filesystem for complete isolation
+		return m.createVirtualDiskFilesystem(s)
+	}
+	
+	// Create standard filesystem with quota enforcement
+	return filesystem.New(filepath.Join(cfg.System.Data, s.ID()), s.DiskSpace(), s.Config().Egg.FileDenylist)
+}
+
+// createVirtualDiskFilesystem creates a virtual disk-based filesystem for a server.
+func (m *Manager) createVirtualDiskFilesystem(s *Server) (*filesystem.Filesystem, error) {
+	cfg := config.Get()
+	vdiskCfg := cfg.System.VirtualDisk
+	
+	// Parse the disk format
+	format, err := vdisk.ParseFormat(vdiskCfg.Format)
+	if err != nil {
+		return nil, errors.Wrapf(err, "invalid virtual disk format: %s", vdiskCfg.Format)
+	}
+	
+	// Determine disk size (use server-specific size or default)
+	diskSize := s.DiskSpace()
+	if diskSize <= 0 {
+		diskSize = vdiskCfg.DefaultSize
+	}
+	
+	// Create virtual disk configuration
+	vdiskConfig := vdiskfs.VirtualDiskConfig{
+		ServerID:   s.ID(),
+		DiskSize:   diskSize,
+		Format:     format,
+		DiskDir:    vdiskCfg.DiskDirectory,
+		MountDir:   vdiskCfg.MountDirectory,
+		FileSystem: vdiskCfg.FileSystem,
+	}
+	
+	log.WithFields(log.Fields{
+		"server_id":  s.ID(),
+		"disk_size":  diskSize,
+		"format":     format,
+		"disk_dir":   vdiskCfg.DiskDirectory,
+		"mount_dir":  vdiskCfg.MountDirectory,
+	}).Info("server: creating virtual disk filesystem")
+	
+	// Create virtual disk filesystem
+	vfs, err := vdiskfs.NewVirtualDiskFilesystem(vdiskConfig, s.Config().Egg.FileDenylist)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to create virtual disk filesystem")
+	}
+	
+	// Return the underlying filesystem interface
+	return vfs.Filesystem, nil
 }

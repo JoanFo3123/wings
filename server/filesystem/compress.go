@@ -66,17 +66,12 @@ func (fs *Filesystem) CompressFiles(dir string, name string, paths []string) (uf
 	}
 	defer f.Close()
 
-	cw := ufs.NewCountedWriter(f)
+	cw := ufs.NewQuotaWriter(f, fs.unixFS)
 	if err := a.Stream(context.Background(), cw); err != nil {
 		return nil, err
 	}
 
-	if !fs.unixFS.CanFit(cw.BytesWritten()) {
-		_ = fs.unixFS.Remove(d)
-		return nil, newFilesystemError(ErrCodeDiskSpace, nil)
-	}
-
-	fs.unixFS.Add(cw.BytesWritten())
+	// The QuotaWriter has already enforced quotas during writing and updated usage
 	return f.Stat()
 }
 
@@ -251,38 +246,12 @@ func (fs *Filesystem) extractStream(ctx context.Context, opts extractStreamOptio
 		}
 		defer f.Close()
 
-		// Read in 4 KB chunks
-		buf := make([]byte, 4096)
-		for {
-			n, err := reader.Read(buf)
-			if n > 0 {
-
-				// Check quota before writing the chunk
-				if quotaErr := fs.HasSpaceFor(int64(n)); quotaErr != nil {
-					return quotaErr
-				}
-
-				// Write the chunk
-				if _, writeErr := f.Write(buf[:n]); writeErr != nil {
-					return writeErr
-				}
-
-				// Add to quota
-				fs.addDisk(int64(n))
-			}
-
-			if err != nil {
-				// EOF are expected
-				if err == io.EOF {
-					break
-				}
-
-				// Return any other
-				return err
-			}
-		}
-
-		return nil
+		// Use QuotaWriter for automatic quota enforcement during writes
+		qw := ufs.NewQuotaWriter(f, fs.unixFS)
+		
+		// Copy data with automatic quota enforcement
+		_, err = io.Copy(qw, reader)
+		return err
 	}
 
 	// Decompress and extract archive

@@ -141,7 +141,9 @@ func (h *Handler) Filewrite(request *sftp.Request) (io.WriterAt, error) {
 		event = server.ActivitySftpCreate
 	}
 	h.events.MustLog(event, FileAction{Entity: request.Filepath})
-	return f, nil
+	
+	// Wrap the file with quota enforcement to prevent quota bypass attacks during upload
+	return NewQuotaAwareWriter(f, h.fs.Quota()), nil
 }
 
 // Filecmd hander for basic SFTP system calls related to files, but not anything to do with reading

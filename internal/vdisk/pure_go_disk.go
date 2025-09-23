@@ -1,7 +1,6 @@
 package vdisk
 
 import (
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -26,7 +25,7 @@ func NewPureGoDiskManager(diskDir, format string, enabled bool) *PureGoDiskManag
 	}
 }
 
-// CreateDisk creates a virtual disk file using pure Go implementation.
+// CreateDisk creates a virtual disk directory using pure Go implementation.
 func (m *PureGoDiskManager) CreateDisk(serverID string, size int64) (*VDisk, error) {
 	if !m.enabled {
 		return nil, errors.New("vdisk storage is not enabled")
@@ -36,8 +35,8 @@ func (m *PureGoDiskManager) CreateDisk(serverID string, size int64) (*VDisk, err
 		return nil, errors.Wrap(err, "failed to create disk directory")
 	}
 
-	// For pure Go implementation, we'll use .img extension for all formats
-	diskPath := filepath.Join(m.diskDir, fmt.Sprintf("%s.img", serverID))
+	// Create isolated directory for this server instead of a raw disk file
+	diskPath := filepath.Join(m.diskDir, serverID)
 
 	vd := &VDisk{
 		ServerID: serverID,
@@ -46,15 +45,15 @@ func (m *PureGoDiskManager) CreateDisk(serverID string, size int64) (*VDisk, err
 		Format:   DiskFormat(m.format), // Convert string to our format type
 	}
 
-	// Check if disk already exists
+	// Check if disk directory already exists
 	if _, err := os.Stat(vd.Path); err == nil {
-		log.WithField("server", serverID).Warn("disk already exists, skipping creation")
+		log.WithField("server", serverID).Warn("disk directory already exists, skipping creation")
 		return vd, nil
 	}
 
-	// Create the disk file
-	if err := m.createDiskFile(vd); err != nil {
-		return nil, errors.Wrap(err, "failed to create disk file")
+	// Create the disk directory
+	if err := m.createDiskDirectory(vd); err != nil {
+		return nil, errors.Wrap(err, "failed to create disk directory")
 	}
 
 	log.WithFields(log.Fields{
@@ -62,32 +61,23 @@ func (m *PureGoDiskManager) CreateDisk(serverID string, size int64) (*VDisk, err
 		"path":   vd.Path,
 		"size":   size,
 		"format": m.format,
-	}).Info("created virtual disk for server using pure Go implementation")
+	}).Info("created isolated directory for server using pure Go implementation")
 
 	return vd, nil
 }
 
-// createDiskFile creates a disk file with a simple filesystem structure.
-func (m *PureGoDiskManager) createDiskFile(vd *VDisk) error {
-	// Create the disk file
-	file, err := os.Create(vd.Path)
-	if err != nil {
-		return errors.Wrap(err, "failed to create disk file")
-	}
-	defer file.Close()
-
-	// Write zeros to create a sparse file of the specified size
-	if err := file.Truncate(vd.Size); err != nil {
-		return errors.Wrap(err, "failed to set disk size")
+// createDiskDirectory creates an isolated directory structure for server storage.
+func (m *PureGoDiskManager) createDiskDirectory(vd *VDisk) error {
+	// Create the isolated directory for the server
+	if err := os.MkdirAll(vd.Path, 0o755); err != nil {
+		return errors.Wrap(err, "failed to create disk directory")
 	}
 
-	// For now, we create a simple raw disk image
-	// In a production implementation, we could add ext2/ext4 filesystem creation
 	log.WithFields(log.Fields{
 		"server": vd.ServerID,
 		"path":   vd.Path,
 		"size":   vd.Size,
-	}).Info("created raw disk image file")
+	}).Info("created isolated directory for server storage")
 
 	return nil
 }
@@ -104,11 +94,17 @@ func (m *PureGoDiskManager) MigrateFromTraditional(serverID string, traditionalP
 		return nil, errors.Wrap(err, "failed to create disk for migration")
 	}
 
-	// For now, we'll create a backup of the traditional directory
-	// In a full implementation, we would copy the contents into the disk image
+	// Copy all contents from traditional path to the new isolated directory
+	if err := m.copyDirectory(traditionalPath, vd.Path); err != nil {
+		// Clean up the created directory on failure
+		os.RemoveAll(vd.Path)
+		return nil, errors.Wrap(err, "failed to copy data during migration")
+	}
+
+	// Create backup of original directory
 	backupPath := traditionalPath + ".migrated-backup"
 	if err := os.Rename(traditionalPath, backupPath); err != nil {
-		return nil, errors.Wrap(err, "failed to backup traditional directory")
+		log.WithField("error", err).Warn("failed to create backup of traditional directory, but migration succeeded")
 	}
 
 	log.WithFields(log.Fields{
@@ -119,6 +115,58 @@ func (m *PureGoDiskManager) MigrateFromTraditional(serverID string, traditionalP
 	}).Info("migrated server from traditional filesystem to VDisk")
 
 	return vd, nil
+}
+
+// copyDirectory recursively copies all contents from src to dst.
+func (m *PureGoDiskManager) copyDirectory(src, dst string) error {
+	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+
+		// Calculate the destination path
+		relPath, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		dstPath := filepath.Join(dst, relPath)
+
+		if info.IsDir() {
+			// Create directory
+			return os.MkdirAll(dstPath, info.Mode())
+		} else {
+			// Copy file
+			return m.copyFile(path, dstPath, info.Mode())
+		}
+	})
+}
+
+// copyFile copies a single file from src to dst with the specified mode.
+func (m *PureGoDiskManager) copyFile(src, dst string, mode os.FileMode) error {
+	srcFile, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer srcFile.Close()
+
+	// Create destination directory if it doesn't exist
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+
+	dstFile, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer dstFile.Close()
+
+	// Copy file contents
+	if _, err := io.Copy(dstFile, srcFile); err != nil {
+		return err
+	}
+
+	// Set file mode
+	return os.Chmod(dst, mode)
 }
 
 // DiskFormat represents the disk format for pure Go implementation.

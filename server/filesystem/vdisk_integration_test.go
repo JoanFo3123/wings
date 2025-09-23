@@ -62,10 +62,11 @@ func TestFilesystem_VDiskEnabled(t *testing.T) {
 	// Should use vdisk functionality
 	assert.True(t, fs.IsVDiskEnabled())
 	
-	// Verify disk file was created
-	diskPath := filepath.Join(tmpDir, "disks", serverID+".raw")
-	_, err = os.Stat(diskPath)
-	assert.NoError(t, err, "vdisk file should exist")
+	// Verify disk directory was created
+	diskPath := filepath.Join(tmpDir, "disks", serverID)
+	info, err := os.Stat(diskPath)
+	assert.NoError(t, err, "vdisk directory should exist")
+	assert.True(t, info.IsDir(), "vdisk path should be a directory")
 
 	// Test resize functionality
 	err = fs.ResizeDisk(20 * 1024 * 1024) // 20MB

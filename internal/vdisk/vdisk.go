@@ -1,7 +1,6 @@
 package vdisk
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 
@@ -57,24 +56,36 @@ func (m *Manager) LoadDisk(serverID string) (*VDisk, error) {
 		return nil, errors.New("vdisk storage is not enabled")
 	}
 
-	// Determine the disk path based on format from pure Go implementation
-	format := DiskFormat(m.format)
-	var diskPath string
+	// For directory-based implementation, use server ID as directory name
+	diskPath := filepath.Join(m.diskDir, serverID)
 	
-	// For pure Go implementation, we always use .img extension
-	diskPath = filepath.Join(m.diskDir, fmt.Sprintf("%s.img", serverID))
-	
-	// Check if the disk file exists
+	// Check if the disk directory exists
 	info, err := os.Stat(diskPath)
 	if err != nil {
-		return nil, errors.Wrap(err, "disk file not found")
+		return nil, errors.Wrap(err, "disk directory not found")
+	}
+
+	if !info.IsDir() {
+		return nil, errors.New("disk path is not a directory")
+	}
+
+	// Calculate directory size
+	var totalSize int64
+	err = filepath.Walk(diskPath, func(_ string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			totalSize += info.Size()
+		}
+		return nil
+	})
+	if err != nil {
+		log.WithField("error", err).Warn("failed to calculate disk directory size")
 	}
 
 	return &VDisk{
 		ServerID: serverID,
 		Path:     diskPath,
-		Size:     info.Size(),
-		Format:   format,
+		Size:     totalSize,
+		Format:   DiskFormat(m.format),
 	}, nil
 }
 
@@ -89,8 +100,8 @@ func (m *Manager) DeleteDisk(serverID string) error {
 		return errors.Wrap(err, "failed to load disk for deletion")
 	}
 
-	if err := os.Remove(disk.Path); err != nil {
-		return errors.Wrap(err, "failed to remove disk file")
+	if err := os.RemoveAll(disk.Path); err != nil {
+		return errors.Wrap(err, "failed to remove disk directory")
 	}
 
 	log.WithFields(log.Fields{
@@ -112,21 +123,14 @@ func (m *Manager) ResizeDisk(serverID string, newSize int64) error {
 		return errors.Wrap(err, "failed to load disk for resizing")
 	}
 
-	file, err := os.OpenFile(disk.Path, os.O_WRONLY, 0644)
-	if err != nil {
-		return errors.Wrap(err, "failed to open disk file for resizing")
-	}
-	defer file.Close()
-
-	if err := file.Truncate(newSize); err != nil {
-		return errors.Wrap(err, "failed to resize disk file")
-	}
-
+	// For directory-based implementation, we don't enforce size limits at the disk level
+	// Size limits are handled by the filesystem quota system
 	log.WithFields(log.Fields{
 		"server":   serverID,
+		"path":     disk.Path,
 		"old_size": disk.Size,
 		"new_size": newSize,
-	}).Info("resized virtual disk")
+	}).Info("disk resize requested (directory-based implementation uses filesystem quotas)")
 
 	return nil
 }

@@ -68,20 +68,20 @@ func TestManager_CreateRawDisk(t *testing.T) {
 	assert.Equal(t, RawFormat, vd.Format)
 	assert.Equal(t, diskSize, vd.Size)
 
-	// Verify disk file exists
+	// Verify disk directory exists
 	_, err = os.Stat(vd.Path)
 	assert.NoError(t, err)
 
-	// Verify disk file size
+	// Verify disk directory is a directory
 	info, err := os.Stat(vd.Path)
 	require.NoError(t, err)
-	assert.Equal(t, diskSize, info.Size())
+	assert.True(t, info.IsDir())
 
 	// Clean up
 	err = manager.DeleteDisk(serverID)
 	assert.NoError(t, err)
 
-	// Verify disk file is removed
+	// Verify disk directory is removed
 	_, err = os.Stat(vd.Path)
 	assert.True(t, os.IsNotExist(err))
 }
@@ -131,7 +131,7 @@ func TestManager_GetDiskPath(t *testing.T) {
 	vd, err := manager.CreateDisk(serverID, 1024*1024) // 1MB
 	require.NoError(t, err)
 	
-	expectedPath := filepath.Join(tmpDir, "disks", serverID+".img")
+	expectedPath := filepath.Join(tmpDir, "disks", serverID)
 	assert.Equal(t, expectedPath, vd.Path)
 	
 	// Clean up
@@ -157,19 +157,19 @@ func TestManager_ResizeDisk(t *testing.T) {
 	vd, err := manager.CreateDisk(serverID, initialSize)
 	require.NoError(t, err)
 
-	// Verify initial size
+	// Verify initial directory exists
 	info, err := os.Stat(vd.Path)
 	require.NoError(t, err)
-	assert.Equal(t, initialSize, info.Size())
+	assert.True(t, info.IsDir())
 
-	// Resize the disk
+	// Resize the disk (for directories this is a no-op but should not error)
 	err = manager.ResizeDisk(serverID, newSize)
 	require.NoError(t, err)
 
-	// Verify new size
+	// Verify directory still exists and is still a directory
 	info, err = os.Stat(vd.Path)
 	require.NoError(t, err)
-	assert.Equal(t, newSize, info.Size())
+	assert.True(t, info.IsDir())
 
 	// Clean up
 	err = manager.DeleteDisk(serverID)
@@ -236,7 +236,7 @@ func TestManager_MigrateFromTraditional(t *testing.T) {
 	// Verify VDisk was created
 	assert.Equal(t, serverID, vd.ServerID)
 	assert.Equal(t, RawFormat, vd.Format)
-	assert.FileExists(t, vd.Path)
+	assert.DirExists(t, vd.Path)
 
 	// Verify traditional directory was backed up
 	backupPath := traditionalPath + ".migrated-backup"

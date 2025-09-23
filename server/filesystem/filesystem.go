@@ -62,10 +62,24 @@ func newWithVDisk(root string, size int64, denylist []string, serverID string, v
 	// Try to load existing vdisk or create a new one
 	vd, err := vdiskManager.LoadDisk(serverID)
 	if err != nil {
-		// Create new disk if it doesn't exist
-		vd, err = vdiskManager.CreateDisk(serverID, size)
-		if err != nil {
-			return nil, errors.Wrap(err, "failed to create vdisk")
+		// Check if we need to migrate from traditional filesystem
+		if _, statErr := os.Stat(root); statErr == nil {
+			// Traditional directory exists, migrate it to VDisk
+			log.WithFields(log.Fields{
+				"server":           serverID,
+				"traditional_path": root,
+			}).Info("found existing traditional server directory, starting migration to vdisk")
+
+			vd, err = vdiskManager.MigrateFromTraditional(serverID, root, size)
+			if err != nil {
+				return nil, errors.Wrap(err, "failed to migrate from traditional filesystem")
+			}
+		} else {
+			// Create new disk if it doesn't exist and no traditional data
+			vd, err = vdiskManager.CreateDisk(serverID, size)
+			if err != nil {
+				return nil, errors.Wrap(err, "failed to create vdisk")
+			}
 		}
 	}
 

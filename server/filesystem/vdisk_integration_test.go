@@ -83,3 +83,86 @@ func TestFilesystem_VDiskEnabled(t *testing.T) {
 	_, err = os.Stat(diskPath)
 	assert.True(t, os.IsNotExist(err), "vdisk file should be removed")
 }
+
+func TestFilesystem_Migration(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	// Test migration from traditional to VDisk
+	t.Run("Migration from traditional to VDisk", func(t *testing.T) {
+		// Skip if not running as root (required for migration)
+		if os.Getuid() != 0 {
+			t.Skip("Skipping test that requires root privileges for migration")
+		}
+
+		setupTestConfig(config.SystemConfiguration{
+			Data:               filepath.Join(tmpDir, "volumes"),
+			DiskDirectory:      filepath.Join(tmpDir, "disks"),
+			DiskFormat:         "raw",
+			EnableVDiskStorage: true,
+		})
+
+		serverID := "test-migration-server"
+		traditionalPath := filepath.Join(tmpDir, "volumes", serverID)
+
+		// Create traditional server directory with content
+		require.NoError(t, os.MkdirAll(traditionalPath, 0755))
+		testContent := "Traditional filesystem content"
+		testFile := filepath.Join(traditionalPath, "important-file.txt")
+		require.NoError(t, os.WriteFile(testFile, []byte(testContent), 0644))
+
+		// Create filesystem with VDisk enabled - should trigger migration
+		fs, err := NewWithServerID(traditionalPath, 100*1024*1024, []string{}, serverID)
+		require.NoError(t, err)
+		defer fs.Destroy()
+
+		// Should use vdisk functionality after migration
+		assert.True(t, fs.IsVDiskEnabled())
+
+		// Verify the path points to the disk file
+		expectedDiskPath := filepath.Join(tmpDir, "disks", serverID+".raw")
+		assert.Equal(t, expectedDiskPath, fs.Path())
+
+		// Verify traditional directory was backed up
+		backupPath := traditionalPath + ".migrated-backup"
+		assert.DirExists(t, backupPath)
+
+		// Cleanup
+		fs.RemoveDisk()
+		os.RemoveAll(backupPath)
+	})
+
+	// Test migration detection without root privileges
+	t.Run("Migration detection", func(t *testing.T) {
+		setupTestConfig(config.SystemConfiguration{
+			Data:               filepath.Join(tmpDir, "volumes"),
+			DiskDirectory:      filepath.Join(tmpDir, "disks"),
+			DiskFormat:         "raw",
+			EnableVDiskStorage: true,
+		})
+
+		serverID := "test-migration-detection"
+		traditionalPath := filepath.Join(tmpDir, "volumes", serverID)
+
+		// Create traditional server directory with content
+		require.NoError(t, os.MkdirAll(traditionalPath, 0755))
+		testContent := "Traditional filesystem content"
+		testFile := filepath.Join(traditionalPath, "important-file.txt")
+		require.NoError(t, os.WriteFile(testFile, []byte(testContent), 0644))
+
+		// Try to create filesystem with VDisk enabled - should detect migration need
+		// but fail due to missing root privileges (which is expected)
+		_, err := NewWithServerID(traditionalPath, 100*1024*1024, []string{}, serverID)
+		if os.Getuid() != 0 {
+			// Should fail due to root privileges requirement, but the important part
+			// is that it detected the need for migration
+			assert.Error(t, err)
+			assert.Contains(t, err.Error(), "failed to migrate from traditional filesystem")
+		} else {
+			// If running as root, should succeed
+			require.NoError(t, err)
+		}
+
+		// Cleanup traditional directory
+		os.RemoveAll(traditionalPath)
+	})
+}

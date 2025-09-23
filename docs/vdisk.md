@@ -162,20 +162,79 @@ With vdisk storage enabled, the file structure looks like:
 
 ### From Traditional to VDisk Storage
 
-1. Stop all servers
-2. Update configuration to enable vdisk storage
-3. Restart Wings
-4. Wings will automatically create vdisks for existing servers
-5. Server data will be copied to new vdisks on first start
+When enabling VDisk storage on an existing Wings installation, the system automatically handles migration:
+
+1. **Automatic Detection**: When VDisk is enabled, Wings automatically detects existing servers in `/var/lib/pelican/volumes/`
+2. **Seamless Migration**: Each existing server directory is automatically migrated to a VDisk on first access
+3. **Data Preservation**: All server files and directory structures are preserved during migration
+4. **Backup Creation**: The original directory is renamed to `server-directory.migrated-backup` for safety
+
+#### Migration Process
+
+1. Enable VDisk storage in configuration:
+```yaml
+system:
+  enable_vdisk_storage: true
+  disk_format: "raw"
+```
+
+2. Restart Wings
+3. On next server access, Wings will:
+   - Detect existing traditional directory
+   - Create a new VDisk with appropriate size
+   - Copy all data to the VDisk
+   - Back up the original directory
+   - Continue with VDisk-based operation
+
+#### Migration Requirements
+
+- **Root privileges**: Required for loop device operations during migration
+- **Sufficient disk space**: VDisk files require full allocation (for raw format)
+- **Time**: Migration time depends on server data size
+
+#### Migration Safety
+
+- **Non-destructive**: Original directories are backed up, not deleted
+- **Atomic**: Migration either completes fully or fails cleanly
+- **Rollback**: Can disable VDisk storage to return to traditional mode
+- **Logging**: Full migration process is logged for monitoring
 
 ### From VDisk to Traditional Storage
 
-1. Stop all servers
-2. Update configuration to disable vdisk storage
-3. Restart Wings
-4. Existing vdisk files remain but are not used
+To revert from VDisk to traditional storage:
 
-## Troubleshooting
+1. Stop all servers
+2. Update configuration to disable vdisk storage:
+```yaml
+system:
+  enable_vdisk_storage: false
+```
+3. Restart Wings
+4. Restore backup directories if needed:
+```bash
+# For each server, restore from backup
+mv /var/lib/pelican/volumes/server-id.migrated-backup /var/lib/pelican/volumes/server-id
+```
+
+### Troubleshooting Migration
+
+#### "failed to migrate from traditional filesystem"
+- Ensure Wings is running with root privileges
+- Check available disk space in `disk_directory`
+- Verify `/dev/loop*` devices are available
+- Check Wings logs for detailed error information
+
+#### Migration appears stuck
+- Migration time depends on server data size
+- Monitor Wings logs for progress information
+- Ensure no other processes are accessing server directories
+
+#### "failed to set up loop device for migration"
+- Ensure running as root
+- Check that loop device kernel module is loaded: `lsmod | grep loop`
+- Verify loop devices are available: `losetup -f`
+
+### Troubleshooting Migration
 
 ### Common Issues
 

@@ -175,3 +175,85 @@ func TestManager_ResizeDisk(t *testing.T) {
 	err = manager.RemoveDisk(vd)
 	assert.NoError(t, err)
 }
+
+func TestManager_MigrateFromTraditional_ErrorHandling(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	setupTestConfig(config.SystemConfiguration{
+		DiskDirectory:      filepath.Join(tmpDir, "disks"),
+		DiskFormat:         "raw",
+		EnableVDiskStorage: true,
+	})
+
+	manager := NewManager()
+	serverID := "test-migration-error"
+
+	// Test migration with non-existent traditional path
+	_, err := manager.MigrateFromTraditional(serverID, "/nonexistent/path", 50*1024*1024)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "traditional path does not exist")
+
+	// Test migration with VDisk disabled
+	disabledManager := &Manager{enabled: false}
+	_, err = disabledManager.MigrateFromTraditional(serverID, tmpDir, 50*1024*1024)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "vdisk storage is not enabled")
+}
+
+func TestManager_MigrateFromTraditional(t *testing.T) {
+	// Skip if not running as root (required for loop devices in migration)
+	if os.Getuid() != 0 {
+		t.Skip("Skipping test that requires root privileges for migration")
+	}
+
+	tmpDir := t.TempDir()
+
+	setupTestConfig(config.SystemConfiguration{
+		DiskDirectory:      filepath.Join(tmpDir, "disks"),
+		DiskFormat:         "raw",
+		EnableVDiskStorage: true,
+	})
+
+	manager := NewManager()
+	serverID := "test-migration-server"
+
+	// Create a traditional server directory with some test files
+	traditionalPath := filepath.Join(tmpDir, "volumes", serverID)
+	require.NoError(t, os.MkdirAll(traditionalPath, 0755))
+
+	// Add some test content
+	testContent := "Hello from traditional filesystem!"
+	testFile := filepath.Join(traditionalPath, "test.txt")
+	require.NoError(t, os.WriteFile(testFile, []byte(testContent), 0644))
+
+	subDir := filepath.Join(traditionalPath, "subdir")
+	require.NoError(t, os.MkdirAll(subDir, 0755))
+	subFile := filepath.Join(subDir, "subfile.txt")
+	require.NoError(t, os.WriteFile(subFile, []byte("Content in subdirectory"), 0644))
+
+	// Perform migration
+	vd, err := manager.MigrateFromTraditional(serverID, traditionalPath, 50*1024*1024) // 50MB
+	require.NoError(t, err)
+	require.NotNil(t, vd)
+
+	// Verify VDisk was created
+	assert.Equal(t, serverID, vd.ServerID)
+	assert.Equal(t, "raw", vd.Format)
+	assert.FileExists(t, vd.Path)
+
+	// Verify traditional directory was backed up
+	backupPath := traditionalPath + ".migrated-backup"
+	assert.DirExists(t, backupPath)
+
+	// Verify backup contains the original content
+	backupTestFile := filepath.Join(backupPath, "test.txt")
+	assert.FileExists(t, backupTestFile)
+	content, err := os.ReadFile(backupTestFile)
+	require.NoError(t, err)
+	assert.Equal(t, testContent, string(content))
+
+	// Clean up
+	err = manager.RemoveDisk(vd)
+	assert.NoError(t, err)
+	os.RemoveAll(backupPath)
+}

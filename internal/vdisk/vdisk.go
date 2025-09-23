@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"emperror.dev/errors"
 	"github.com/apex/log"
@@ -248,4 +249,104 @@ func (m *Manager) LoadDisk(serverID string) (*VDisk, error) {
 	}
 
 	return vd, nil
+}
+
+// MigrateFromTraditional migrates data from a traditional directory-based server to a VDisk.
+func (m *Manager) MigrateFromTraditional(serverID string, traditionalPath string, size int64) (*VDisk, error) {
+	if !m.enabled {
+		return nil, errors.New("vdisk storage is not enabled")
+	}
+
+	// Check if traditional directory exists and has content
+	if _, err := os.Stat(traditionalPath); os.IsNotExist(err) {
+		return nil, errors.New("traditional path does not exist")
+	}
+
+	log.WithFields(log.Fields{
+		"server":           serverID,
+		"traditional_path": traditionalPath,
+	}).Info("migrating server from traditional filesystem to vdisk")
+
+	// Create a new VDisk
+	vd, err := m.CreateDisk(serverID, size)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to create vdisk for migration")
+	}
+
+	// Copy data from traditional directory to the VDisk
+	if err := m.copyTraditionalToVDisk(traditionalPath, vd); err != nil {
+		// Clean up VDisk on migration failure
+		m.RemoveDisk(vd)
+		return nil, errors.Wrap(err, "failed to copy data to vdisk")
+	}
+
+	// Backup the old directory before removing it
+	backupPath := traditionalPath + ".migrated-backup"
+	if err := os.Rename(traditionalPath, backupPath); err != nil {
+		log.WithError(err).WithField("backup_path", backupPath).Warn("failed to backup traditional directory")
+	} else {
+		log.WithField("backup_path", backupPath).Info("traditional directory backed up after migration")
+	}
+
+	log.WithFields(log.Fields{
+		"server":    serverID,
+		"vdisk":     vd.Path,
+		"backup":    backupPath,
+	}).Info("successfully migrated server to vdisk")
+
+	return vd, nil
+}
+
+// copyTraditionalToVDisk copies data from a traditional directory to a VDisk file.
+func (m *Manager) copyTraditionalToVDisk(traditionalPath string, vd *VDisk) error {
+	// For raw disks, we need to format them first and then copy the data
+	if vd.Format == "raw" {
+		return m.copyToRawDisk(traditionalPath, vd)
+	}
+	
+	return errors.Errorf("migration for format %s not yet implemented", vd.Format)
+}
+
+// copyToRawDisk copies data from traditional directory to a raw disk image.
+func (m *Manager) copyToRawDisk(traditionalPath string, vd *VDisk) error {
+	// Create a temporary mount point for the VDisk
+	tempMountPoint, err := os.MkdirTemp("", "vdisk-migration-"+vd.ServerID)
+	if err != nil {
+		return errors.Wrap(err, "failed to create temporary mount point")
+	}
+	defer os.RemoveAll(tempMountPoint)
+
+	// Set up loop device for the VDisk
+	cmd := exec.Command("losetup", "-f", "--show", vd.Path)
+	output, err := cmd.Output()
+	if err != nil {
+		return errors.Wrap(err, "failed to set up loop device for migration")
+	}
+	loopDevice := strings.TrimSpace(string(output))
+	defer func() {
+		exec.Command("losetup", "-d", loopDevice).Run()
+	}()
+
+	// Mount the loop device
+	cmd = exec.Command("mount", loopDevice, tempMountPoint)
+	if err := cmd.Run(); err != nil {
+		return errors.Wrap(err, "failed to mount vdisk for migration")
+	}
+	defer func() {
+		exec.Command("umount", tempMountPoint).Run()
+	}()
+
+	// Copy all data from traditional path to mounted VDisk
+	cmd = exec.Command("cp", "-a", traditionalPath+"/.", tempMountPoint+"/")
+	if err := cmd.Run(); err != nil {
+		return errors.Wrap(err, "failed to copy data to vdisk")
+	}
+
+	log.WithFields(log.Fields{
+		"source":      traditionalPath,
+		"destination": vd.Path,
+		"loop_device": loopDevice,
+	}).Info("data copied to vdisk successfully")
+
+	return nil
 }

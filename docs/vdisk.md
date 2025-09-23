@@ -25,6 +25,9 @@ system:
   
   # Enable vdisk-based storage isolation
   enable_vdisk_storage: false
+  
+  # Use loop devices for migration (disable if causing issues)
+  vdisk_migration_use_loop_devices: true
 ```
 
 ## Configuration Options
@@ -48,6 +51,11 @@ system:
 - **Default**: `false`
 - **Description**: Enable vdisk-based storage isolation
 - **Note**: When disabled, Wings uses traditional directory-based storage
+
+### `vdisk_migration_use_loop_devices`
+- **Default**: `true`
+- **Description**: Whether to use loop devices for migration operations
+- **Note**: Set to `false` if loop device setup fails or causes issues
 
 ## Disk Formats
 
@@ -219,20 +227,19 @@ mv /var/lib/pelican/volumes/server-id.migrated-backup /var/lib/pelican/volumes/s
 ### Troubleshooting Migration
 
 #### "failed to migrate from traditional filesystem"
+- **Primary solution**: Set `vdisk_migration_use_loop_devices: false` in config to use fallback migration
 - Ensure Wings is running with root privileges
 - Check available disk space in `disk_directory`
-- Verify `/dev/loop*` devices are available
+- Verify `/dev/loop*` devices are available: `losetup -f`
 - Check Wings logs for detailed error information
 
-#### Migration appears stuck
-- Migration time depends on server data size
-- Monitor Wings logs for progress information
-- Ensure no other processes are accessing server directories
-
 #### "failed to set up loop device for migration"
+- **Quick fix**: Set `vdisk_migration_use_loop_devices: false` in config
 - Ensure running as root
 - Check that loop device kernel module is loaded: `lsmod | grep loop`
+- If not loaded, try: `modprobe loop`
 - Verify loop devices are available: `losetup -f`
+- Check for existing loop device usage: `losetup -l`
 
 ### Troubleshooting Migration
 

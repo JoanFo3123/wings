@@ -51,12 +51,11 @@ func (f DiskFormat) Suffix() string {
 
 // VDisk represents a virtual disk for server storage isolation.
 type VDisk struct {
-	ServerID    string
-	DiskPath    string // Path to the .raw disk file
-	WorkingPath string // Path to working directory (extracted contents)
-	Size        int64
-	Format      DiskFormat
-	mounted     bool
+	ServerID string
+	DiskPath string // Path to the .raw disk file
+	Size     int64
+	Format   DiskFormat
+	mounted  bool
 }
 
 // Manager handles virtual disk operations using vorteil library.
@@ -92,44 +91,32 @@ func (m *Manager) CreateDisk(serverID string, size int64) (*VDisk, error) {
 		return nil, errors.Wrap(err, "failed to create disk directory")
 	}
 
-	// Create virtual disk file path and working directory
+	// Create virtual disk file path
 	diskPath := filepath.Join(m.diskDir, serverID+".raw")
-	workingPath := filepath.Join(m.diskDir, serverID)
 
 	vd := &VDisk{
-		ServerID:    serverID,
-		DiskPath:    diskPath,
-		WorkingPath: workingPath,
-		Size:        size,
-		Format:      DiskFormat(m.format),
+		ServerID: serverID,
+		DiskPath: diskPath,
+		Size:     size,
+		Format:   DiskFormat(m.format),
 	}
 
 	// Check if disk file already exists
 	if _, err := os.Stat(vd.DiskPath); err == nil {
 		log.WithField("server", serverID).Warn("virtual disk file already exists, loading it")
-		// Prepare the existing disk
-		if err := m.mountDisk(vd); err != nil {
-			return nil, errors.Wrap(err, "failed to prepare existing virtual disk")
-		}
 		return vd, nil
 	}
 
-	// Create the virtual disk file with ext2 filesystem
+	// Create the virtual disk file with ext4 filesystem
 	if err := m.createVirtualDisk(vd); err != nil {
 		return nil, errors.Wrap(err, "failed to create virtual disk")
 	}
 
-	// Prepare the newly created disk
-	if err := m.mountDisk(vd); err != nil {
-		return nil, errors.Wrap(err, "failed to prepare virtual disk")
-	}
-
 	log.WithFields(log.Fields{
-		"server":       serverID,
-		"disk_path":    vd.DiskPath,
-		"working_path": vd.WorkingPath,
-		"size":         size,
-		"format":       m.format,
+		"server":    serverID,
+		"disk_path": vd.DiskPath,
+		"size":      size,
+		"format":    m.format,
 	}).Info("created virtual disk file using vorteil library")
 
 	return vd, nil
@@ -193,7 +180,6 @@ func (m *Manager) LoadDisk(serverID string) (*VDisk, error) {
 
 	// Look for disk file
 	diskPath := filepath.Join(m.diskDir, serverID+".raw")
-	workingPath := filepath.Join(m.diskDir, serverID)
 	
 	// Check if the disk file exists
 	info, err := os.Stat(diskPath)
@@ -206,16 +192,10 @@ func (m *Manager) LoadDisk(serverID string) (*VDisk, error) {
 	}
 
 	vd := &VDisk{
-		ServerID:    serverID,
-		DiskPath:    diskPath,
-		WorkingPath: workingPath,
-		Size:        info.Size(),
-		Format:      DiskFormat(m.format),
-	}
-
-	// Prepare the disk
-	if err := m.mountDisk(vd); err != nil {
-		return nil, errors.Wrap(err, "failed to prepare virtual disk")
+		ServerID: serverID,
+		DiskPath: diskPath,
+		Size:     info.Size(),
+		Format:   DiskFormat(m.format),
 	}
 
 	return vd, nil
@@ -230,11 +210,6 @@ func (m *Manager) DeleteDisk(serverID string) error {
 	disk, err := m.LoadDisk(serverID)
 	if err != nil {
 		return errors.Wrap(err, "failed to load disk for deletion")
-	}
-
-	// Unmount before deleting
-	if err := m.unmountDisk(disk); err != nil {
-		log.WithError(err).Warn("failed to unmount disk before deletion, continuing anyway")
 	}
 
 	if err := os.Remove(disk.DiskPath); err != nil {
@@ -282,16 +257,14 @@ func (m *Manager) MigrateFromTraditional(serverID string, traditionalPath string
 		return nil, errors.Wrap(err, "failed to create disk directory")
 	}
 
-	// Create virtual disk file path and working directory
+	// Create virtual disk file path
 	diskPath := filepath.Join(m.diskDir, serverID+".raw")
-	workingPath := filepath.Join(m.diskDir, serverID)
 
 	vd := &VDisk{
-		ServerID:    serverID,
-		DiskPath:    diskPath,
-		WorkingPath: workingPath,
-		Size:        size,
-		Format:      DiskFormat(m.format),
+		ServerID: serverID,
+		DiskPath: diskPath,
+		Size:     size,
+		Format:   DiskFormat(m.format),
 	}
 
 	// Create file tree from existing directory
@@ -338,28 +311,15 @@ func (m *Manager) MigrateFromTraditional(serverID string, traditionalPath string
 
 	// Create backup of original directory
 	backupPath := traditionalPath + ".migrated-backup"
-	
-	// Mount the newly created disk first to create working directory
-	if err := m.mountDisk(vd); err != nil {
-		return nil, errors.Wrap(err, "failed to mount virtual disk after migration")
-	}
-
-	// Copy original data to working directory for Wings compatibility
-	if err := m.copyDirectory(traditionalPath, vd.WorkingPath); err != nil {
-		return nil, errors.Wrap(err, "failed to copy data to working directory")
-	}
-
-	// Now create backup of original directory
 	if err := os.Rename(traditionalPath, backupPath); err != nil {
 		log.WithField("error", err).Warn("failed to create backup of traditional directory, but migration succeeded")
 	}
 
 	log.WithFields(log.Fields{
-		"server":          serverID,
+		"server":           serverID,
 		"traditional_path": traditionalPath,
-		"backup_path":     backupPath,
-		"disk_path":       vd.DiskPath,
-		"working_path":    vd.WorkingPath,
+		"backup_path":      backupPath,
+		"disk_path":        vd.DiskPath,
 	}).Info("migrated server from traditional filesystem to virtual disk")
 
 	return vd, nil
@@ -391,7 +351,7 @@ func (r *SimpleVPKGReader) FS() vio.FileTree {
 
 // VCFG returns a minimal VM configuration.
 func (r *SimpleVPKGReader) VCFG() vio.File {
-	// Create a minimal VCFG configuration for storage-only use
+	// Create a minimal VCFG configuration for storage-only use with ext4
 	vcfgContent := fmt.Sprintf(`info:
   name: storage-disk
   summary: Storage disk for server isolation
@@ -405,7 +365,7 @@ files:
   - source: .
     destination: /
 
-filesystem: ext2
+filesystem: ext4
 `, r.size)
 
 	return vio.CustomFile(vio.CustomFileArgs{
@@ -420,93 +380,7 @@ func (r *SimpleVPKGReader) Close() error {
 	return nil
 }
 
-// mountDisk creates a working directory for the virtual disk.
-// This provides compatibility with Wings filesystem operations while maintaining disk-level isolation.
-func (m *Manager) mountDisk(vd *VDisk) error {
-	if vd.mounted {
-		return nil // Already prepared
-	}
-
-	// Create working directory for Wings compatibility
-	if err := os.MkdirAll(vd.WorkingPath, 0o755); err != nil {
-		return errors.Wrap(err, "failed to create working directory")
-	}
-
-	vd.mounted = true
-
-	log.WithFields(log.Fields{
-		"server":       vd.ServerID,
-		"disk_path":    vd.DiskPath,
-		"working_path": vd.WorkingPath,
-		"size":         vd.Size,
-		"format":       vd.Format,
-	}).Info("virtual disk working directory ready")
-
-	return nil
-}
-
-// unmountDisk performs cleanup for a virtual disk.
-func (m *Manager) unmountDisk(vd *VDisk) error {
-	if !vd.mounted {
-		return nil // Not mounted
-	}
-
-	vd.mounted = false
-
-	log.WithFields(log.Fields{
-		"server":    vd.ServerID,
-		"disk_path": vd.DiskPath,
-	}).Info("virtual disk unmounted")
-
-	return nil
-}
-
-// Path returns the working directory path for Wings filesystem operations.
+// Path returns the disk file path for direct disk access.
 func (vd *VDisk) Path() string {
-	return vd.WorkingPath
-}
-
-// copyDirectory copies all files and directories from src to dst.
-func (m *Manager) copyDirectory(src, dst string) error {
-	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-
-		// Calculate relative path from src
-		relPath, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
-		}
-
-		// Skip the source directory itself
-		if relPath == "." {
-			return nil
-		}
-
-		dstPath := filepath.Join(dst, relPath)
-
-		if info.IsDir() {
-			return os.MkdirAll(dstPath, info.Mode())
-		}
-
-		// Copy file
-		srcFile, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		defer srcFile.Close()
-
-		dstFile, err := os.Create(dstPath)
-		if err != nil {
-			return err
-		}
-		defer dstFile.Close()
-
-		if _, err := io.Copy(dstFile, srcFile); err != nil {
-			return err
-		}
-
-		return os.Chmod(dstPath, info.Mode())
-	})
+	return vd.DiskPath
 }
